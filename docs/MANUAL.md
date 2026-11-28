@@ -383,6 +383,13 @@ Saída esperada no passo 2:
 [deploy] deploy concluído com sucesso: <sha-novo> (anterior: <sha-anterior>)
 ```
 
+> **O banco não é recriado no deploy.** O script roda `prisma migrate deploy`
+> (migração incremental), os seeds idempotentes e `docker compose up -d` sobre o
+> mesmo bind mount `/mnt/sstv-sigav/controle-videos.db`. Shares, usuários, logs
+> e senhas são preservados; um backup criptografado é feito antes (`backup.sh`).
+> Só há perda se alguém executar `down -v`, apagar `/mnt/sstv-sigav` ou restaurar
+> um backup manualmente.
+
 > Se aparecer `TARGET_REF: TARGET_REF is required`, o servidor está com a
 > versão antiga do script — refaça o passo 1. Se aparecer
 > `./scripts/backup.sh: Permission denied`, rode
