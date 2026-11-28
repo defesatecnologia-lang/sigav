@@ -7,6 +7,23 @@
 
 ---
 
+## v1.2.24 — Criação de usuário: e-mail obrigatório visível e erro legível (2026-11-28)
+
+### Resumo
+
+Relato: ao criar usuário sem e-mail, o modal não apontava o campo e exibia um erro em formato de objeto (JSON bruto) via toast.
+
+### Implementado
+
+- **`showCreateUserModal.tsx` / `showUpdateUserModal.tsx`**: `required` no Yup para `username` e `email`, com mensagens específicas em pt-BR, e `withAsterisk` nos campos — o erro aparece inline no campo, antes da chamada à API.
+- **`error.util.ts`**: `getApiErrorMessage` extrai mensagens de arrays de validação (`property`/`constraints`) e do corpo genérico do `BadRequestException`, sem transformar o objeto em JSON na tela; quando não há mensagem, retorna `undefined` para o toast usar o texto traduzido. `getApiErrorField` também reconhece `property` de erros de validação.
+
+### Validado
+
+- 7 testes unitários novos em `frontend/src/utils/error.util.test.ts`; suíte frontend 37/37, `tsc --noEmit` e lint sem erros (3 warnings pré-existentes em `api.service.ts`/`auth.service.ts`).
+
+---
+
 ## v1.2.23 — Login admin: seed não sobrescreve mais senha trocada (2026-11-28)
 
 ### Resumo

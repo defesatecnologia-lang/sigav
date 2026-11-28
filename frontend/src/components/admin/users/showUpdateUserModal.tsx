@@ -86,9 +86,13 @@ const Body = ({
     },
     validate: (values) => {
       const schema = yup.object().shape({
-        email: yup.string().email(t("common.error.invalid-email")),
+        email: yup
+          .string()
+          .required(t("admin.users.modal.create.email.required"))
+          .email(t("common.error.invalid-email")),
         username: yup
           .string()
+          .required(t("admin.users.modal.create.username.required"))
           .min(3, t("common.error.too-short", { length: 3 }))
           .matches(
             /^[a-zA-Z0-9_.]*$/,
@@ -161,10 +165,12 @@ const Body = ({
         <Stack>
           <TextInput
             label={t("admin.users.table.username")}
+            withAsterisk
             {...accountForm.getInputProps("username")}
           />
           <TextInput
             label={t("admin.users.table.email")}
+            withAsterisk
             {...accountForm.getInputProps("email")}
           />
           <Select

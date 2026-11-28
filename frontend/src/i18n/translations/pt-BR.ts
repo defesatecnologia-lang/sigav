@@ -209,7 +209,9 @@ export default {
   // showCreateUserModal.tsx
   "admin.users.modal.create.title": "Criar usuário",
   "admin.users.modal.create.username": "Nome de usuário",
+  "admin.users.modal.create.username.required": "Informe o nome de usuário",
   "admin.users.modal.create.email": "E-mail",
+  "admin.users.modal.create.email.required": "Informe o e-mail",
   "admin.users.modal.create.password": "Senha",
   "admin.users.modal.create.manual-password": "Definir senha manualmente",
   "admin.users.modal.create.manual-password.description": "Se não estiver marcado, o usuário receberá um e-mail com um link para definir sua senha.",
