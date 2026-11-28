@@ -1,5 +1,6 @@
 # GitHub Actions Workflow - Security Gate for Production
-# Triggered on: push to main, pull_request to main, release published
+# Triggered on: push to main, pull_request to main, release published, or
+# workflow_dispatch with a release_tag (used for releases created by GITHUB_TOKEN)
 # Fails build on: CRITICAL/HIGH vulnerabilities, secret leaks, SAST findings
 
 name: Security Gate
@@ -12,11 +13,17 @@ on:
   release:
     types: [published]
   workflow_dispatch:
+    inputs:
+      release_tag:
+        description: "Tag SemVer para executar a cadeia de release"
+        required: false
+        type: string
 
 env:
   NODE_VERSION: '24'
   REGISTRY: ghcr.io
   IMAGE_NAME: ${{ github.repository }}
+  RELEASE_TAG: ${{ github.event_name == 'release' && github.event.release.tag_name || inputs.release_tag }}
 
 permissions:
   contents: read
@@ -40,13 +47,23 @@ jobs:
       # de infraestrutura, sem relação com vazamento detectado.
       pull-requests: read
     steps:
+      - name: Validate release tag input
+        if: github.event_name == 'workflow_dispatch' && inputs.release_tag != ''
+        env:
+          TAG: ${{ inputs.release_tag }}
+        run: |
+          if [[ ! "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::A tag de release deve seguir o formato vX.Y.Z."
+            exit 1
+          fi
+
       - name: Checkout code
         uses: actions/checkout@f548e57e544e1ff5a4c46bf1e1b8685f8e4a348a # v5
         with:
           fetch-depth: 0  # Full history for gitleaks
 
       - name: Run gitleaks
-        if: github.event_name != 'release'
+        if: env.RELEASE_TAG == ''
         uses: gitleaks/gitleaks-action@bcfb9cce635345aac9996cedc19b2de8e01b894f # v2
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -55,7 +72,7 @@ jobs:
 
       # gitleaks-action v2 não suporta o evento `release`; roda o binário direto
       - name: Run gitleaks (release)
-        if: github.event_name == 'release'
+        if: env.RELEASE_TAG != ''
         run: |
           # exit code 1 quando encontra leak (comportamento padrão do CLI)
           docker run --rm -v "$PWD:/repo" -w /repo zricethezav/gitleaks:v8.30.1 \
@@ -276,7 +293,10 @@ jobs:
     name: Container Image Scan (Trivy)
     runs-on: ubuntu-latest
     needs: [dockerfile-lint]
-    if: github.event_name == 'push' || github.event_name == 'release'
+    if: >-
+      github.event_name == 'push' ||
+      github.event_name == 'release' ||
+      (github.event_name == 'workflow_dispatch' && inputs.release_tag != '')
     permissions:
       contents: read
       packages: read
@@ -459,7 +479,9 @@ jobs:
     name: Sign Release Artifacts
     runs-on: ubuntu-latest
     needs: [container-scan, sbom]
-    if: github.event_name == 'release'
+    if: >-
+      github.event_name == 'release' ||
+      (github.event_name == 'workflow_dispatch' && inputs.release_tag != '')
     permissions:
       contents: read
       packages: write
@@ -489,7 +511,7 @@ jobs:
           target: runner
           push: true
           tags: |
-            ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}-backend:${{ github.event.release.tag_name }}
+            ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}-backend:${{ env.RELEASE_TAG }}
             ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}-backend:latest
 
       - name: Build and push frontend
@@ -501,7 +523,7 @@ jobs:
           target: frontend-runner
           push: true
           tags: |
-            ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}-frontend:${{ github.event.release.tag_name }}
+            ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}-frontend:${{ env.RELEASE_TAG }}
             ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}-frontend:latest
 
       - name: Install cosign
@@ -509,13 +531,13 @@ jobs:
 
       - name: Sign images (keyless)
         run: |
-          cosign sign --yes ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}-backend:${{ github.event.release.tag_name }}
-          cosign sign --yes ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}-frontend:${{ github.event.release.tag_name }}
+          cosign sign --yes ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}-backend:${{ env.RELEASE_TAG }}
+          cosign sign --yes ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}-frontend:${{ env.RELEASE_TAG }}
 
       - name: Compute base64 subjects for SLSA provenance
         id: subjects
         env:
-          TAG: ${{ github.event.release.tag_name }}
+          TAG: ${{ env.RELEASE_TAG }}
         run: |
           {
             printf '%s  %s\n' "${{ steps.build-backend.outputs.digest }}" "${REGISTRY}/${IMAGE_NAME}-backend:${TAG}"
@@ -529,7 +551,9 @@ jobs:
   provenance:
     name: Generate SLSA Provenance
     needs: [sign-artifacts]
-    if: github.event_name == 'release'
+    if: >-
+      github.event_name == 'release' ||
+      (github.event_name == 'workflow_dispatch' && inputs.release_tag != '')
     permissions:
       actions: read
       contents: write
@@ -546,7 +570,10 @@ jobs:
     name: Production Readiness Check
     runs-on: ubuntu-latest
     needs: [secret-scan, dependency-audit, sast, codeql, dockerfile-lint, container-scan, sbom]
-    if: github.event_name == 'release' || github.ref == 'refs/heads/main'
+    if: >-
+      github.event_name == 'release' ||
+      (github.event_name == 'workflow_dispatch' && inputs.release_tag != '') ||
+      github.ref == 'refs/heads/main'
     steps:
       - name: Checkout code
         uses: actions/checkout@f548e57e544e1ff5a4c46bf1e1b8685f8e4a348a # v5
