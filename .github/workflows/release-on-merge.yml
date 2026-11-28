@@ -1,0 +1,73 @@
+name: Release on merge
+
+on:
+  pull_request:
+    branches: [main]
+    types: [closed]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-on-merge-main
+  cancel-in-progress: false
+
+jobs:
+  publish-release:
+    name: Publicar release patch
+    if: >-
+      github.event.pull_request.merged == true &&
+      github.event.pull_request.head.ref == 'fix/dev-development' &&
+      github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    permissions:
+      actions: write
+      contents: write
+    steps:
+      - uses: actions/checkout@f548e57e544e1ff5a4c46bf1e1b8685f8e4a348a # v5
+        with:
+          fetch-depth: 0
+          ref: ${{ github.event.pull_request.merge_commit_sha }}
+
+      - name: Criar release SemVer
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          MERGE_SHA: ${{ github.event.pull_request.merge_commit_sha }}
+        run: |
+          set -euo pipefail
+
+          RELEASES=$(gh release list --limit 100 --json tagName,isDraft,isPrerelease)
+          mapfile -t STABLE_TAGS < <(
+            jq -r '.[] | select(.isDraft == false and .isPrerelease == false) |
+              .tagName | select(test("^v[0-9]+\\.[0-9]+\\.[0-9]+$"))' <<< "$RELEASES"
+          )
+
+          for TAG in "${STABLE_TAGS[@]}"; do
+            if [ "$(git rev-parse "${TAG}^{commit}")" = "$MERGE_SHA" ]; then
+              echo "::notice::O commit $MERGE_SHA já foi publicado como $TAG."
+              exit 0
+            fi
+          done
+
+          LATEST=$(printf '%s\n' "${STABLE_TAGS[@]}" | sort -V | tail -n 1)
+          if [ -z "$LATEST" ]; then
+            NEXT_TAG="v1.0.0"
+          else
+            VERSION=${LATEST#v}
+            IFS=. read -r MAJOR MINOR PATCH <<< "$VERSION"
+            NEXT_TAG="v${MAJOR}.${MINOR}.$((PATCH + 1))"
+          fi
+
+          if git rev-parse -q --verify "refs/tags/$NEXT_TAG" >/dev/null; then
+            echo "::error::A tag $NEXT_TAG já existe, mas não consta como release estável. Verifique a tag antes de continuar."
+            exit 1
+          fi
+
+          gh release create "$NEXT_TAG" \
+            --target "$MERGE_SHA" \
+            --title "$NEXT_TAG" \
+            --generate-notes
+
+          gh workflow run security-gate.yml \
+            --ref "$NEXT_TAG" \
+            --field "release_tag=$NEXT_TAG"

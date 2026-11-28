@@ -1,10 +1,7 @@
-# PR automático para branches de correção.
+# PR automático para fix/dev-development após CI verde.
 #
-# Push em `fix/*` abre (uma única vez) um pull request para `main`. Sem esse
-# workflow o push nessas branches não dispara PR algum: `ci.yml` escuta
-# `push` em `main`/`fix/*` (só o CI roda) e os demais workflows dependem de
-# `pull_request`. O PR, uma vez aberto, passa a receber os commits novos
-# automaticamente e é ele que dispara o CI/Security Gate.
+# O PR só é aberto depois que o workflow `CI` conclui com sucesso no push mais
+# recente da branch. O PR, uma vez aberto, recebe novos commits automaticamente.
 #
 # Nenhuma action de terceiro: usa o `gh` CLI já presente no runner, com o
 # GITHUB_TOKEN e o mínimo de permissões (pull-requests: write).
@@ -12,8 +9,10 @@
 name: Auto PR
 
 on:
-  push:
-    branches: ["fix/*"]
+  workflow_run:
+    workflows: ["CI"]
+    types: [completed]
+    branches: ["fix/dev-development"]
   workflow_dispatch:
     inputs:
       branch:
@@ -33,7 +32,13 @@ jobs:
   open-pull-request:
     name: Abrir PR para main
     runs-on: ubuntu-latest
-    if: github.ref_name != 'main' || inputs.branch != ''
+    if: >-
+      (github.event_name == 'workflow_dispatch' &&
+       (inputs.branch != '' || github.ref_name != 'main')) ||
+      (github.event_name == 'workflow_run' &&
+       github.event.workflow_run.event == 'push' &&
+       github.event.workflow_run.conclusion == 'success' &&
+       github.event.workflow_run.head_branch == 'fix/dev-development')
     permissions:
       contents: read
       pull-requests: write
@@ -41,13 +46,14 @@ jobs:
       - uses: actions/checkout@f548e57e544e1ff5a4c46bf1e1b8685f8e4a348a # v5
         with:
           fetch-depth: 0
-          ref: ${{ inputs.branch || github.ref }}
+          ref: ${{ inputs.branch || (github.event_name == 'workflow_run' && github.event.workflow_run.head_sha) || github.ref }}
 
       - name: Abrir (ou manter) pull request
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           BASE_BRANCH: main
-          HEAD_BRANCH: ${{ inputs.branch || github.ref_name }}
+          HEAD_BRANCH: ${{ inputs.branch || (github.event_name == 'workflow_run' && github.event.workflow_run.head_branch) || github.ref_name }}
+          CI_HEAD_SHA: ${{ github.event_name == 'workflow_run' && github.event.workflow_run.head_sha || '' }}
         run: |
           set -euo pipefail
 
@@ -57,6 +63,14 @@ jobs:
           if [ -z "$BRANCH" ]; then
             echo "::error::Branch de origem vazia (necessária em workflow_dispatch)."
             exit 1
+          fi
+
+          if [ -n "$CI_HEAD_SHA" ]; then
+            CURRENT_SHA=$(git ls-remote origin "refs/heads/$BRANCH" | cut -f1)
+            if [ "$CURRENT_SHA" != "$CI_HEAD_SHA" ]; then
+              echo "::notice::O CI passou para $CI_HEAD_SHA, mas a branch agora está em ${CURRENT_SHA:-indisponível}; aguardando o CI do commit mais recente."
+              exit 0
+            fi
           fi
 
           OPEN=$(gh pr list --head "$BRANCH" --base "$BASE" --state open \
@@ -85,6 +99,14 @@ jobs:
           fi
 
           TITLE=$(git log -1 --no-decorate --pretty=%s)
+
+          if [ -n "$CI_HEAD_SHA" ]; then
+            CURRENT_SHA=$(git ls-remote origin "refs/heads/$BRANCH" | cut -f1)
+            if [ "$CURRENT_SHA" != "$CI_HEAD_SHA" ]; then
+              echo "::notice::A branch avançou durante a execução; aguardando o CI do commit mais recente."
+              exit 0
+            fi
+          fi
 
           # O repositório pode estar com "Allow GitHub Actions to create and
           # approve pull requests" desligado (Settings → Actions → General →
