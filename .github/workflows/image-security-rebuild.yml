@@ -1,0 +1,73 @@
+# Rebuild periódico sem cache + Trivy.
+#
+# A imagem base é fixada por digest e o Dockerfile executa `apk upgrade`. Se o
+# BuildKit reutilizar a camada do upgrade, os pacotes do Alpine ficam presos ao
+# estado antigo mesmo depois de o repositório publicar correções (ex.: ffmpeg
+# 8.1.4-r0, openssl 3.5.10-r0, busybox 1.37.0-r32). O CI normal usa cache para
+# ser rápido; este workflow semanal reconstrói as imagens do zero (`no-cache`)
+# e roda o mesmo gate do Trivy (CRITICAL/HIGH, exit-code 1), sem enfraquecer o
+# scan.
+
+name: Image Security Rebuild
+
+on:
+  schedule:
+    # Segundas 04:00 UTC (uma hora depois do ZAP baseline).
+    - cron: "0 4 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  packages: read
+
+env:
+  REGISTRY: ghcr.io
+  IMAGE_NAME: ${{ github.repository }}
+
+jobs:
+  rebuild-and-scan:
+    name: Rebuild and scan (${{ matrix.image }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - image: backend
+            target: backend-runner
+            build_args: ""
+          - image: frontend
+            target: frontend-runner
+            build_args: "APP_VERSION=periodic-scan"
+          - image: combined
+            target: runner
+            build_args: "APP_VERSION=periodic-scan"
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@f548e57e544e1ff5a4c46bf1e1b8685f8e4a348a # v5
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      - name: Build ${{ matrix.image }} image (no cache)
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          file: ./Dockerfile
+          target: ${{ matrix.target }}
+          tags: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}/${{ matrix.image }}:periodic-scan
+          load: true
+          no-cache: true
+          build-args: ${{ matrix.build_args }}
+
+      - name: Run Trivy vulnerability scanner (${{ matrix.image }} image)
+        uses: aquasecurity/trivy-action@38b337fff0a2f984d5be173c99e3f633438167ec # master
+        with:
+          scan-type: "image"
+          scan-ref: "${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}/${{ matrix.image }}:periodic-scan"
+          format: "table"
+          exit-code: "1"
+          ignore-unfixed: true
+          severity: "CRITICAL,HIGH"
+          # npm global embutido na imagem node é infra da imagem, não dep do
+          # app (mesmo skip justificado no ci.yml).
+          skip-dirs: "/usr/local/lib/node_modules/npm"
