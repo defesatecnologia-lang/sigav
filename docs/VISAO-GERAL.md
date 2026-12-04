@@ -402,7 +402,7 @@ Essa separação facilita manutenção, testes, evolução independente e deploy
 Ao **concluir um compartilhamento** (`POST /api/shares/:id/complete`), o sistema gera automaticamente um **certificado PDF** para **cada arquivo** do share. O certificado:
 
 * Contém o **hash SHA-256** do arquivo (integridade) — impresso em texto **e em QR Code** (`qrcode`, conteúdo `SHA-256: {hash}`) — e, quando o vídeo recebe metadados embutidos, registra também o **hash final (pós-metadados)** e o **tamanho final**.
-* Reúne metadados do arquivo (nome, tamanho, extensão, MIME, descrição), dados do share (id, criador, e-mail, data de criação), dados do sistema (hostname, IP, plataforma, Node.js, caminho de armazenamento) e **linha de eventos** (DOCUMENTO CRIADO, ARQUIVO ENVIADO, CERTIFICADO GERADO).
+* Reúne metadados do arquivo (nome, tamanho, extensão, MIME, descrição), dados do share (id, criador, e-mail, data de criação), dados do sistema (nome do servidor, plataforma) e **linha de eventos** (DOCUMENTO CRIADO, ARQUIVO ENVIADO, CERTIFICADO GERADO).
 * Exibe todas as datas em **horário de Brasília (UTC-3)** independente do fuso do servidor (que roda em UTC), via `dayjs().tz("America/Sao_Paulo")`.
 * É **salvo no mesmo diretório do share** junto ao arquivo (`data/uploads/shares/{shareId}/{fileId}.certificado.pdf`).
 * É **registrado como um `File`** no banco → aparece na listagem do share e é **baixável pelo mesmo endpoint** dos demais arquivos.

@@ -326,7 +326,7 @@ export class ShareService {
   private getSystemInfo(): CertificateSystemInfo {
     return {
       platform: `${os.platform()} ${os.release()}`,
-      nodeVersion: process.version,
+      serverName: os.hostname(),
     };
   }
 

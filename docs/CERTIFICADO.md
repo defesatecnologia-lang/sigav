@@ -80,7 +80,7 @@ async generateCertificate(
   fileId: string,
   file: CertificateFileInfo,     // nome, tamanho, MIME, extensão, descrição
   share: CertificateShareInfo,   // id, createdAt, ownerName, ownerEmail
-  system: CertificateSystemInfo, // platform, nodeVersion (sem hostname/IP/storage — SEC-NEW-5)
+  system: CertificateSystemInfo, // platform, serverName (sem IP/storage)
   hashes?: { originalHash?: string; finalHash?: string },  // opcional (vídeos)
   finalSizeBytes?: number | bigint,                        // opcional (vídeos)
 ): Promise<{ relativePath: string; hash: string }>
@@ -110,7 +110,7 @@ await this.prisma.file.create({
 Chama `CertificateService` para **todos os arquivos** do share. Coleta:
 
 - **Dados do share**: `id`, `createdAt`, nome/e-mail do criador.
-- **Dados do sistema** (`getSystemInfo()`): `plataforma + release` e `process.version` (Node.js). **Desde 2026-08-15 (SEC-NEW-5)** o certificado público NÃO embute hostname, IP interno ou caminho de storage — removidos para evitar info disclosure a visitantes.
+- **Dados do sistema** (`getSystemInfo()`): `plataforma + release` e `os.hostname()` (nome do servidor). O certificado público NÃO embute IP interno ou caminho de storage — removidos para evitar info disclosure a visitantes.
 
 ### 4.3 Integração com `complete()`
 
@@ -138,7 +138,7 @@ O PDF contém (replicando `docs/certificado.pdf`):
 | **Metadados** | Documento ID, Arquivo ID, Proprietário, E-mail, Criado em, Tamanho (bytes), Extensão, Tipo (MIME), Descrição |
 | **Integridade** | **Hash SHA-256** do arquivo original (e **Hash final (pós-metadados)** + **Tamanho final** quando o vídeo recebe metadados embutidos) |
 | **QR Code** | **QR Code** com `SHA-256: {hash}` — leitura rápida do hash do arquivo original |
-| **Sistema** | Plataforma, Node.js |
+| **Sistema** | Plataforma, Servidor |
 | **Eventos** | DOCUMENTO CRIADO, ARQUIVO ENVIADO, CERTIFICADO GERADO (com hash) |
 | **Rodapé** | `Certificado gerado em {data} — horário de Brasília - Brasil` |
 

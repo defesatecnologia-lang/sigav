@@ -392,7 +392,11 @@ jobs:
           target: backend-runner
           tags: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}/backend:test
           load: true
-          cache-from: type=gha
+          # A imagem base é fixada por digest e o Dockerfile roda `apk upgrade`;
+          # reutilizar a camada do BuildKit congela os pacotes do Alpine mesmo
+          # depois de o repositório publicar correções (ex.: ffmpeg 8.1.4-r0).
+          # Sem cache, o Trivy sempre avalia o estado atual do índice apk.
+          no-cache: true
           cache-to: type=gha,mode=max
 
       - name: Run Trivy vulnerability scanner (Backend image)

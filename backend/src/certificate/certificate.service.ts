@@ -39,7 +39,7 @@ export interface CertificateShareInfo {
 
 export interface CertificateSystemInfo {
   platform: string;
-  nodeVersion: string;
+  serverName: string;
 }
 
 export interface CertificateEmbedResult {
@@ -432,7 +432,7 @@ export class CertificateService {
 
     const sysEntries: [string, string][] = [
       ["Plataforma:", system.platform],
-      ["Node.js:", system.nodeVersion],
+      ["Servidor:", system.serverName],
     ];
     for (const [label, value] of sysEntries) {
       doc.fillColor("#2E8B8B").font(FONT_BOLD).fontSize(10).text(label, 65, y);

@@ -21,6 +21,7 @@
   "overrides": {
     "serialize-javascript": "^7.0.5",
     "postcss": "^8.5.22",
+    "cross-spawn": "^7.1.2",
     "sharp": "^0.35.3",
     "next": "$next",
     "axios": "$axios",
