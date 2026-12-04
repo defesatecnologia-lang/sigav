@@ -147,9 +147,18 @@ if (response.data["loginToken"]) {
       }
 
       if (status === 401) {
-        // wrongCredentials -> inline field error on PasswordInput + clear password
-        form.setFieldError("password", t("auth.wrongCredentials"));
+        // wrongCredentials -> aviso visível + erro inline no PasswordInput.
+        // Limpa a senha ANTES de definir o erro: setFieldValue limpa o erro do
+        // campo (clearInputErrorOnChange), o que apagava o aviso inline.
         form.setFieldValue("password", "");
+        form.setFieldError("password", t("signin.invalid-credentials.message"));
+        showNotification({
+          icon: <TbInfoCircle />,
+          color: "red",
+          radius: "md",
+          title: t("signin.invalid-credentials.title"),
+          message: t("signin.invalid-credentials.message"),
+        });
         setShowForgotPasswordLink(true);
         return;
       }

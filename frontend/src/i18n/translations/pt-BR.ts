@@ -46,6 +46,8 @@ export default {
   "signin.rate-limited.description": "Aguarde {seconds} segundos antes de tentar novamente.",
   "signin.server-error.title": "Servidor indisponível",
   "signin.server-error.description": "Não foi possível conectar ao servidor. Verifique sua conexão e tente novamente.",
+  "signin.invalid-credentials.title": "Não foi possível entrar",
+  "signin.invalid-credentials.message": "Usuário ou senha incorretos.",
   "auth.wrongCredentials": "E-mail ou senha incorretos",
   "auth.accountNotActivated": "Conta não ativada. Verifique seu e-mail para ativar a conta.",
   // END /auth/signin
