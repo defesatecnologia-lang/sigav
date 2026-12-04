@@ -85,7 +85,7 @@ describe("ShareTokenService", () => {
         tokenHash: service.hashToken(plain),
         shareId: "s1",
         revokedAt: null,
-        expiresAt: new Date("2026-12-01T00:00:00Z"),
+        expiresAt: new Date(Date.now() + 60_000),
       });
 
       const result = await service.verifyShareToken(makeShare(), plain);
