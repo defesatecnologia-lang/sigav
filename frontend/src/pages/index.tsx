@@ -17,7 +17,6 @@ import Link from "next/link";
 import { useEffect, useState } from "react";
 import { TbInfinity, TbServer, TbShieldLock } from "react-icons/tb";
 import { FormattedMessage } from "react-intl";
-import Logo from "../components/Logo";
 import Meta from "../components/Meta";
 import useConfig from "../hooks/config.hook";
 import useUser from "../hooks/user.hook";
@@ -141,7 +140,16 @@ export default function Home() {
                   border: `1px solid ${borderColor}`,
                 }}
               >
-                <Logo height={140} width={140} />
+                <img
+                  src="/img/images/home.png"
+                  alt={config.get("general.appName")}
+                  style={{
+                    height: 140,
+                    width: "auto",
+                    maxWidth: 320,
+                    objectFit: "contain",
+                  }}
+                />
               </Paper>
             </Box>
           </SimpleGrid>
