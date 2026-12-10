@@ -400,7 +400,7 @@ jobs:
           cache-to: type=gha,mode=max
 
       - name: Run Trivy vulnerability scanner (Backend image)
-        uses: aquasecurity/trivy-action@38b337fff0a2f984d5be173c99e3f633438167ec # master
+        uses: aquasecurity/trivy-action@475ab18123c21804f6ef7a5d0f5c80d7f136cc78 # master
         with:
           scan-type: 'image'
           scan-ref: '${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}/backend:test'
@@ -422,11 +422,14 @@ jobs:
           build-args: |
             APP_VERSION=${{ steps.version.outputs.value }}
           load: true
-          cache-from: type=gha
+          # Mesmo motivo do backend: a camada `apk update && apk upgrade` não
+          # pode ser reutilizada do cache do BuildKit, senão o Trivy avalia
+          # pacotes Alpine congelados (ex.: dbus-libs CVE-2026-143951).
+          no-cache: true
           cache-to: type=gha,mode=max
 
       - name: Run Trivy vulnerability scanner (Frontend image)
-        uses: aquasecurity/trivy-action@38b337fff0a2f984d5be173c99e3f633438167ec # master
+        uses: aquasecurity/trivy-action@475ab18123c21804f6ef7a5d0f5c80d7f136cc78 # master
         with:
           scan-type: 'image'
           scan-ref: '${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}/frontend:test'
@@ -448,11 +451,14 @@ jobs:
           build-args: |
             APP_VERSION=${{ steps.version.outputs.value }}
           load: true
-          cache-from: type=gha
+          # Mesmo motivo do backend: a camada `apk update && apk upgrade` não
+          # pode ser reutilizada do cache do BuildKit, senão o Trivy avalia
+          # pacotes Alpine congelados (ex.: dbus-libs CVE-2026-143951).
+          no-cache: true
           cache-to: type=gha,mode=max
 
       - name: Run Trivy vulnerability scanner (Combined image)
-        uses: aquasecurity/trivy-action@38b337fff0a2f984d5be173c99e3f633438167ec # master
+        uses: aquasecurity/trivy-action@475ab18123c21804f6ef7a5d0f5c80d7f136cc78 # master
         with:
           scan-type: 'image'
           scan-ref: '${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}/combined:test'
@@ -465,7 +471,7 @@ jobs:
           skip-dirs: '/usr/local/lib/node_modules/npm'
 
       - name: Secret scanning (truffleHog)
-        uses: trufflesecurity/trufflehog@23255461ddf3958c4d949d89925b03eaf263d838 # main
+        uses: trufflesecurity/trufflehog@f0e85943d890fd2dd7752fa050cad4749bf4a954 # main
         with:
           path: ./
           # Pin explícito: com `latest` o conjunto de detectores muda entre

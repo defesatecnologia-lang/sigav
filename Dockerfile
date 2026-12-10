@@ -115,6 +115,7 @@ COPY --from=frontend-builder /opt/app/frontend/public/img /opt/app/default-img
 # so stale base-image packages (e.g. zlib CVE-2026-85091) must be bumped.
 RUN rm -rf /usr/local/lib/node_modules/npm \
         /usr/local/bin/npm /usr/local/bin/npx /root/.npm && \
+    apk update --no-cache && \
     apk upgrade --no-cache
 
 # =============================================================================
@@ -125,7 +126,9 @@ ENV NODE_ENV=production
 # ffmpeg: embute o certificado (PDF/hash) como metadados inseparáveis do vídeo
 # Full apk upgrade: the security-gate Trivy scan (SARIF) fails on ANY severity,
 # so stale base-image packages must be bumped (mirrors the runner stage).
-RUN apk add --no-cache ffmpeg && apk upgrade --no-cache
+RUN apk update --no-cache && \
+    apk add --no-cache ffmpeg && \
+    apk upgrade --no-cache
 # Non-root user
 RUN addgroup -g 1001 -S appgroup && \
     adduser -u 1001 -S appuser -G appgroup

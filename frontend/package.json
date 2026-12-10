@@ -34,11 +34,11 @@
   },
   "dependencies": {
     "@controle-share/shared": "file:../packages/shared",
-    "@mantine/core": "^9.8.2",
-    "@mantine/form": "^9.8.2",
-    "@mantine/hooks": "^9.8.2",
-    "@mantine/modals": "^9.8.2",
-    "@mantine/notifications": "^9.8.2",
+    "@mantine/core": "^9.8.3",
+    "@mantine/form": "^9.8.3",
+    "@mantine/hooks": "^9.8.3",
+    "@mantine/modals": "^9.8.3",
+    "@mantine/notifications": "^9.8.3",
     "@uiw/react-md-editor": "^4.2.4",
     "axios": "^1.21.1",
     "cookies-next": "^6.1.1",
@@ -63,9 +63,9 @@
     "@types/mime-types": "^3.0.1",
     "@types/node": "^26.1.1",
     "@types/qrcode": "^1.5.5",
-    "@types/react": "^19.3.2",
+    "@types/react": "^19.3.3",
     "@types/react-dom": "^19.2.3",
-    "@types/uuid": "^10.0.0",
+    "@types/uuid": "^11.0.0",
     "@typescript-eslint/parser": "^8.72.2",
     "eslint": "^10.14.0",
     "eslint-config-next": "^16.4.6",
@@ -73,7 +73,7 @@
     "prettier": "^3.10.1",
     "serwist": "^9.5.15",
     "typescript": "^6.0.3",
-    "vitest": "^5.1.1"
+    "vitest": "^5.1.2"
   },
   "allowScripts": {
     "unrs-resolver@1.12.2": true,

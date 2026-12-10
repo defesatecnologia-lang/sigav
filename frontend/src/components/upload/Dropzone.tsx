@@ -1,16 +1,12 @@
-import { Button, Center } from "@mantine/core";
-import React, { useEffect, useRef, useState } from "react";
+import { Button, Center, Group } from "@mantine/core";
+import React, { useRef } from "react";
 import { FormattedMessage } from "react-intl";
 import useTranslate from "../../hooks/useTranslate.hook";
 import { FileUpload } from "../../types/File.type";
 import { byteToHumanSizeString } from "../../utils/fileSize.util";
 import toast from "../../utils/toast.util";
 import { uuid } from "../../utils/uuid.util";
-import {
-  isFileSystemAccessSupported,
-  listDirectoryFiles,
-  pickDirectory,
-} from "../../utils/fileSystem.util";
+import { isFileSystemAccessSupported, listDirectoryFiles, pickDirectory } from "../../utils/fileSystem.util";
 
 const Dropzone = ({
   title,
@@ -26,30 +22,13 @@ const Dropzone = ({
   onFilesChanged: (files: FileUpload[]) => void;
 }) => {
   const t = useTranslate();
+  const fileInputRef = useRef<HTMLInputElement>(null);
   const folderInputRef = useRef<HTMLInputElement>(null);
 
-  // Detectado no efeito (não no render) para evitar hydration mismatch:
-  // no SSR `window` não existe e o botão sumiria no HTML do servidor,
-  // reaparecendo no cliente — o que dispara o React error #418.
-  const [isFolderUploadSupported, setIsFolderUploadSupported] = useState(false);
-  const [isFileSystemApi, setIsFileSystemApi] = useState(false);
-
-  useEffect(() => {
-    setIsFolderUploadSupported(
-      typeof HTMLInputElement !== "undefined" &&
-        "webkitdirectory" in HTMLInputElement.prototype,
-    );
-    setIsFileSystemApi(isFileSystemAccessSupported());
-  }, []);
-
-  const handleFolderSelect = (event: React.ChangeEvent<HTMLInputElement>) => {
-    const filesList = event.target.files;
-    if (!filesList) return;
-    const filesArray = Array.from(filesList);
-
-    const files: FileUpload[] = filesArray.map((newFile) => ({
+  const toFileUploads = (filesArray: File[], useRelativePath = false): FileUpload[] =>
+    filesArray.map((newFile) => ({
       id: uuid(),
-      name: newFile.webkitRelativePath || newFile.name,
+      name: useRelativePath ? (newFile.webkitRelativePath || newFile.name) : newFile.name,
       size: newFile.size.toString(),
       description: undefined,
       shareId: "",
@@ -59,18 +38,30 @@ const Dropzone = ({
       file: newFile,
     }));
 
+  const emitFiles = (files: FileUpload[]) => {
     const fileSizeSum = files.reduce((n, { size }) => n + Number(size), 0);
-
     if (fileSizeSum + currentFilesSize > maxShareSize) {
       toast.error(
         t("upload.dropzone.notify.file-too-big", {
           maxSize: byteToHumanSizeString(maxShareSize),
         }),
       );
-    } else {
-      onFilesChanged(files);
+      return;
     }
+    onFilesChanged(files);
+  };
 
+  const handleFileSelect = (event: React.ChangeEvent<HTMLInputElement>) => {
+    const filesList = event.target.files;
+    if (!filesList) return;
+    emitFiles(toFileUploads(Array.from(filesList), false));
+    event.target.value = "";
+  };
+
+  const handleFolderSelect = (event: React.ChangeEvent<HTMLInputElement>) => {
+    const filesList = event.target.files;
+    if (!filesList) return;
+    emitFiles(toFileUploads(Array.from(filesList), true));
     event.target.value = "";
   };
 
@@ -79,7 +70,6 @@ const Dropzone = ({
     if (!dirHandle) return;
 
     const entries = await listDirectoryFiles(dirHandle);
-
     const files: FileUpload[] = entries.map(({ file, relativePath }) => ({
       id: uuid(),
       name: relativePath,
@@ -94,22 +84,11 @@ const Dropzone = ({
       relativeDirPath: relativePath.split("/").slice(0, -1).join("/"),
     }));
 
-    const fileSizeSum = files.reduce((n, { size }) => n + Number(size), 0);
-
-    if (fileSizeSum + currentFilesSize > maxShareSize) {
-      toast.error(
-        t("upload.dropzone.notify.file-too-big", {
-          maxSize: byteToHumanSizeString(maxShareSize),
-        }),
-      );
-      return;
-    }
-
-    onFilesChanged(files);
+    emitFiles(files);
   };
 
-  const handleSelect = () => {
-    if (isFileSystemApi) {
+  const handleFolderClick = () => {
+    if (isFileSystemAccessSupported()) {
       void handlePickDirectory();
     } else {
       folderInputRef.current?.click();
@@ -118,6 +97,13 @@ const Dropzone = ({
 
   return (
     <div style={{ position: "relative", marginBottom: 30 }}>
+      <input
+        type="file"
+        ref={fileInputRef}
+        style={{ display: "none" }}
+        multiple
+        onChange={handleFileSelect}
+      />
       <input
         type="file"
         ref={folderInputRef}
@@ -130,13 +116,13 @@ const Dropzone = ({
         onChange={handleFolderSelect}
       />
       <Center>
-        {isFolderUploadSupported && (
+        <Group gap="sm">
           <Button
             variant="filled"
             size="lg"
             radius="xl"
             disabled={isUploading}
-            onClick={handleSelect}
+            onClick={() => fileInputRef.current?.click()}
             leftSection={<img src="/img/images/subir.png" alt="" width={22} height={22} />}
           >
             {currentFilesSize > 0 ? (
@@ -145,7 +131,16 @@ const Dropzone = ({
               "Carregar Videos"
             )}
           </Button>
-        )}
+          <Button
+            variant="light"
+            size="lg"
+            radius="xl"
+            disabled={isUploading}
+            onClick={handleFolderClick}
+          >
+            <FormattedMessage id="upload.button.selectFolder" />
+          </Button>
+        </Group>
       </Center>
     </div>
   );
