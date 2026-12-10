@@ -392,6 +392,7 @@ export default {
   // Dropzone.tsx
   "upload.dropzone.notify.file-too-big": "Seus arquivos excedem o tamanho máximo do compartilhamento {maxSize}.",
   "upload.button.folder.append": "Adicionar mais",
+  "upload.button.selectFolder": "Selecionar pasta",
   // showCreateUploadModal.tsx
   "upload.modal.title": "Criar Compartilhamento",
   "upload.modal.link.error.invalid": "Pode conter apenas letras, números, sublinhados e hífens",
