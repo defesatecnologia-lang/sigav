@@ -3,32 +3,32 @@
 #
 # ATENÇÃO: cada entrada precisa de commits, paths ou regexes. Só adicione após
 # confirmar falsa positiva ou revogação do segredo. Allowlist não substitui rotação.
+#
+# Nota: o gitleaks 8.x usa uma única tabela global `[allowlist]` (singular).
+# `[[allowlists]]` só é válido dentro de `[[rules]]`; no topo ele é ignorado
+# silenciosamente e os falsos positivos abaixo voltam a falhar o pipeline.
 
 [extend]
 useDefault = true
 
+[allowlist]
+description = "Falsos positivos revisados: segredo histórico revogado e fixtures de teste"
+
 # GitHub PAT exposto em opencode.json (commit efc3a63) — REVOGADO e confirmado
 # inativo via API em 2026-08-24 (HTTP 401). Escopo restrito ao commit histórico.
-[[allowlists]]
-description = "Vazamento histórico já revogado (commit efc3a63)"
 commits = ["efc3a63ddbcf00a6c57a563dc9f3df811077fd97"]
 
-# Secret fake usado apenas no ambiente de teste E2E (nunca em produção).
-[[allowlists]]
-description = "Secrets sintéticos do harness de testes E2E"
 paths = [
+  # Secret fake usado apenas no ambiente de teste E2E (nunca em produção).
   '''^e2e/lib/backend-env\.ts$''',
   '''^e2e/lib/env\.ts$''',
+  # Exemplos de JWT malformado ("...invalid") na doc de testes de ataque.
+  '''^SECURITY\.md$''',
+  # Alfabeto usado para gerar share IDs — não é credencial.
+  '''^frontend/src/utils/shareId\.util\.ts$''',
 ]
 
-# Exemplos de JWT malformado ("...invalid") na doc de testes de ataque.
-[[allowlists]]
-description = "Exemplos de JWT inválido em documentação"
-paths = ['''^SECURITY\.md$''']
-regexes = ['''eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.invalid''']
-
-# Alfabeto usado para gerar share IDs — não é credencial.
-[[allowlists]]
-description = "Alfabeto de geração de share IDs"
-paths = ['''^frontend/src/utils/shareId\.util\.ts$''']
-regexes = ['''ABCDEFGHJKLMNPQRSTUVWXYZabcdefghjkmnpqrstuvwxyz23456789''']
+regexes = [
+  '''eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.invalid''',
+  '''ABCDEFGHJKLMNPQRSTUVWXYZabcdefghjkmnpqrstuvwxyz23456789''',
+]
