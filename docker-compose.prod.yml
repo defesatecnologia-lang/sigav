@@ -22,7 +22,12 @@ services:
       test: ["CMD", "curl", "-fs", "http://127.0.0.1:8080/api/health"]
       interval: 10s
       timeout: 10s
-      start_period: 120s
+      # start_period cobre a subida lenta do app: o entrypoint roda
+      # `prisma migrate deploy` + seeds ANTES de abrir a porta 8080. Com
+      # 120s o Docker marcava o container "unhealthy" em ~150s, anulando a
+      # espera do deploy (HEALTH_TIMEOUT=600s) e disparando rollback à toa.
+      # 480s + 3 retries x 10s ≈ 510s — dentro da janela de 600s do script.
+      start_period: 480s
       retries: 3
     # Resource limits (INFRA-HIGH-02)
     deploy:
@@ -134,7 +139,10 @@ services:
       test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:3333"]
       interval: 10s
       timeout: 5s
-      start_period: 30s
+      # Next.js standalone sobre o bind mount do RAID6 pode demorar mais que
+      # 30s no primeiro boot (cold cache do volume) — margem equivalente à do
+      # backend para não ser marcado unhealthy durante a subida.
+      start_period: 120s
       retries: 3
     deploy:
       resources:

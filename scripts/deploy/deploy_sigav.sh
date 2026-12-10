@@ -185,6 +185,10 @@ wait_for_health() {
   # Aviso ao operador (e ao log do job de deploy): a subida não é imediata —
   # `up -d` cria o container, mas o app leva tempo (migrate + seeds) até o
   # healthcheck virar "healthy".
+  # O valor de HEALTH_TIMEOUT tem de casar com o `start_period` do backend em
+  # docker-compose.prod.yml: se o Docker marcar o container "unhealthy" antes
+  # do fim da espera (start_period + retries x interval), este loop nunca vê
+  # "healthy" e o deploy faz rollback mesmo com o app subindo.
   printf '==> Aguardando container healthy (máx. %ss)\n' "$(( retries * interval ))"
   for i in $(seq 1 "${retries}"); do
     local backend_status
