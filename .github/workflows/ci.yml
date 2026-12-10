@@ -409,7 +409,10 @@ jobs:
           build-args: |
             APP_VERSION=${{ steps.version.outputs.value }}
           load: true
-          cache-from: type=gha
+          # Mesmo motivo do backend: a camada `apk update && apk upgrade` não
+          # pode ser reutilizada do cache do BuildKit, senão o Trivy avalia
+          # pacotes Alpine congelados (ex.: dbus-libs CVE-2026-143951).
+          no-cache: true
           cache-to: type=gha,mode=max
 
       - name: Run Trivy vulnerability scanner (Frontend image)
@@ -435,7 +438,10 @@ jobs:
           build-args: |
             APP_VERSION=${{ steps.version.outputs.value }}
           load: true
-          cache-from: type=gha
+          # Mesmo motivo do backend: a camada `apk update && apk upgrade` não
+          # pode ser reutilizada do cache do BuildKit, senão o Trivy avalia
+          # pacotes Alpine congelados (ex.: dbus-libs CVE-2026-143951).
+          no-cache: true
           cache-to: type=gha,mode=max
 
       - name: Run Trivy vulnerability scanner (Combined image)
