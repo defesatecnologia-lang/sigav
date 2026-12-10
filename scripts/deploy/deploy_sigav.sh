@@ -25,6 +25,7 @@
 #   COMPOSE_FILE=docker-compose.prod.yml \
 #   RUN_BACKUP=0 \
 #   DEPLOY_MODE=build \
+#   HEALTH_TIMEOUT=600 \
 #   ./scripts/deploy/deploy_sigav.sh
 #
 # Variáveis:
@@ -50,6 +51,10 @@
 #                variáveis já presentes no ambiente têm precedência.
 #   BACKUP_DIR   destino do backup (repassado ao backup.sh).
 #   DEPLOY_USER  dono do deploy (default "deploy"; usado p/ ownership de git).
+#   HEALTH_TIMEOUT/HEALTH_RETRIES/HEALTH_INTERVAL
+#                espera máxima pelo backend saudável após `up -d` (default:
+#                600s no total; HEALTH_RETRIES sobrescreve o número de
+#                tentativas, HEALTH_INTERVAL o intervalo entre elas — 5s).
 #
 # Código de saída: 0 = sucesso; 1 = falha sem rollback possível; 2 = rollback
 # executado (deploy falhou, serviço voltou à versão anterior).
@@ -161,8 +166,26 @@ deploy_images() {
 }
 
 wait_for_health() {
-  local retries="${HEALTH_RETRIES:-60}" interval="${HEALTH_INTERVAL:-5}"
+  # Tempo MÁXIMO total de espera pelo container saudável, em segundos.
+  # HEALTH_RETRIES (número de tentativas) segue aceito para compatibilidade;
+  # sem ele, o total vem de HEALTH_TIMEOUT / HEALTH_INTERVAL.
+  # Intervalo e timeout precisam ser inteiros (bash faz aritmética inteira) —
+  # valor inválido cai no default em vez de quebrar o cálculo.
+  local interval="${HEALTH_INTERVAL:-5}"
+  local timeout="${HEALTH_TIMEOUT:-600}"
+  case "${interval}" in ''|*[!0-9]*) interval=5 ;; esac
+  case "${timeout}" in ''|*[!0-9]*) timeout=600 ;; esac
+  local retries
+  if [ -n "${HEALTH_RETRIES:-}" ]; then
+    retries="${HEALTH_RETRIES}"
+  else
+    retries=$(( timeout / interval ))
+  fi
   local i
+  # Aviso ao operador (e ao log do job de deploy): a subida não é imediata —
+  # `up -d` cria o container, mas o app leva tempo (migrate + seeds) até o
+  # healthcheck virar "healthy".
+  printf '==> Aguardando container healthy (máx. %ss)\n' "$(( retries * interval ))"
   for i in $(seq 1 "${retries}"); do
     local backend_status
     backend_status="$(docker inspect --format '{{if .State.Health}}{{.State.Health.Status}}{{else}}no-healthcheck{{end}}' \
@@ -173,7 +196,7 @@ wait_for_health() {
     fi
     sleep "${interval}"
   done
-  log "ERROR: backend não ficou saudável após ${retries} tentativas" >&2
+  log "ERROR: backend não ficou saudável após $(( retries * interval ))s (${retries} tentativas)" >&2
   return 1
 }
 

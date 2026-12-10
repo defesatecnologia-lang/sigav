@@ -1,4 +1,4 @@
-import { VisuallyHidden } from "@mantine/core";
+import { Box, VisuallyHidden } from "@mantine/core";
 import Meta from "../components/Meta";
 import useConfig from "../hooks/config.hook";
 
@@ -15,29 +15,38 @@ export default function Home() {
       <VisuallyHidden component="h1">
         {config.get("general.appName")}
       </VisuallyHidden>
-      {/* Imagem institucional em tela cheia: preenche toda a área entre o
-          cabeçalho e o rodapé (full-bleed). O excesso da imagem é cortado
-          (object-fit: cover) para não sobrar fundo em nenhum tamanho de tela. */}
-      <div
+      {/* Imagem institucional centralizada: em vez de ocupar a tela inteira
+          (full-bleed com corte), ela é reduzida para caber na área útil e
+          centralizada, sempre inteira (object-fit: contain, sem cortes).
+          O Container do layout já aplica as margens laterais automáticas
+          (max-width + margin-inline: auto), sobrando espaço nas laterais. */}
+      <Box
         style={{
-          position: "relative",
+          display: "flex",
+          alignItems: "center",
+          justifyContent: "center",
           flexGrow: 1,
-          width: "100%",
+          paddingBlock: "var(--mantine-spacing-xl)",
         }}
       >
         <img
           src="/img/images/home.png"
           alt={config.get("general.appName")}
           style={{
-            position: "absolute",
-            inset: 0,
-            width: "100%",
-            height: "100%",
-            objectFit: "cover",
+            display: "block",
+            width: "auto",
+            height: "auto",
+            // Nunca maior que o espaço disponível: na largura, o container do
+            // layout; na altura, um limite relativo à viewport para não
+            // estourar entre o cabeçalho e o rodapé.
+            maxWidth: "100%",
+            maxHeight: "min(72vh, 760px)",
+            objectFit: "contain",
             objectPosition: "center",
+            borderRadius: "var(--mantine-radius-lg)",
           }}
         />
-      </div>
+      </Box>
     </>
   );
 }

@@ -359,7 +359,6 @@ function App({ Component, pageProps }: AppProps) {
                         <Header />
                         <Container
                           className="app-content"
-                          fluid={router.pathname === "/" || undefined}
                           size={
                             [
                               "/admin/download-logs",
@@ -381,13 +380,6 @@ function App({ Component, pageProps }: AppProps) {
                             display: "flex",
                             flexDirection: "column",
                             flexGrow: 1,
-                            // A home mostra a imagem institucional em tela
-                            // cheia (full-bleed): o Container vira fluid e sem
-                            // padding lateral, para a imagem encostar nas
-                            // bordas da viewport entre o cabeçalho e o rodapé.
-                            ...(router.pathname === "/"
-                              ? { paddingInline: 0 }
-                              : {}),
                           }}
                         >
                           <Component {...pageProps} />
