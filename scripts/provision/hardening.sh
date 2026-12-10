@@ -123,7 +123,7 @@ systemctl reload sshd
 # 4. Docker Bench Security — auditoria CIS semanal (INFRA-MED-03, item 15)
 # ---------------------------------------------------------------------------
 echo "[4/4] Configuring Docker Bench Security weekly audit..."
-# Garante que o script existe no deploy (definido em deploy-prod.sh)
+# Garante que o script existe no deploy (definido em deploy_sigav.sh)
 BENCH_SCRIPT="/opt/controle-share-videos-v1.0/scripts/security/docker-bench.sh"
 if [ -f "$BENCH_SCRIPT" ]; then
     chmod +x "$BENCH_SCRIPT"

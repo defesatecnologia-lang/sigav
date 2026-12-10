@@ -1,20 +1,31 @@
 #!/usr/bin/env bash
 # =============================================================================
-# deploy-prod.sh — Deploy automático do Controle Share Videos (single-host)
+# deploy_sigav.sh — Deploy automático do Controle Share Videos (single-host)
 # =============================================================================
 # Executado NO HOST de produção via SSH pelo GitHub Actions (job `deploy` do
 # .github/workflows/ci.yml). Faz: git fetch → backup pré-deploy → checkout do
-# ref alvo → docker compose build → up -d → healthcheck → rollback em falha.
+# ref alvo → docker compose pull (imagens do GHCR) ou build → up -d →
+# healthcheck → rollback em falha.
 #
 # Uso (no host) — deploy da última main com backup pré-deploy:
-#   cd /opt/controle-share-videos-v1.0 && ./scripts/deploy/deploy-prod.sh
+#   cd /opt/controle-share-videos-v1.0 && ./scripts/deploy/deploy_sigav.sh
+#
+# Modos de deploy:
+#   image (default) — baixa as imagens publicadas pelo CI no GHCR
+#                    (`docker compose pull`): o host NÃO compila nada. É o modo
+#                    usado pelo workflow (DEPLOY_MODE=image). Se o pull falhar
+#                    (imagem ainda não publicada, rede, credencial), o script
+#                    cai automaticamente no modo build.
+#   build           — compila as imagens no host (`docker compose build`):
+#                    caminho antigo, lento; útil quando o GHCR está indisponível.
 #
 # Sobrescrevendo os padrões (opcional):
 #   TARGET_REF=<sha|tag|branch> \
 #   APP_DIR=/opt/controle-share-videos-v1.0 \
 #   COMPOSE_FILE=docker-compose.prod.yml \
 #   RUN_BACKUP=0 \
-#   ./scripts/deploy/deploy-prod.sh
+#   DEPLOY_MODE=build \
+#   ./scripts/deploy/deploy_sigav.sh
 #
 # Variáveis:
 #   TARGET_REF   ref a deployar (default: origin/main — sempre atualizado via fetch).
@@ -24,6 +35,16 @@
 #     "docker-compose.prod.yml docker-compose.lan-prod.yml"
 #   RUN_BACKUP   1 para executar scripts/backup.sh antes do deploy (default 1).
 #                Em produção exige GPG_RECIPIENT no ambiente do usuário de deploy.
+#   DEPLOY_MODE  image (default) ou build — ver "Modos de deploy" acima.
+#   SIGAV_IMAGE_PREFIX  prefixo das imagens GHCR
+#                (default ghcr.io/defesatecnologia-lang/sigav; forks sobrescrevem).
+#   SIGAV_IMAGE_TAG     tag das imagens; default = SHA completo do commit alvo
+#                (imutável: deploy e rollback sempre apontam para um commit).
+#   GHCR_USER/GHCR_TOKEN  credenciais de pull no ghcr.io (opcional). O repo é
+#                público — sem elas o pull funciona; só são necessárias se o
+#                repositório/pacotes um dia ficarem privados. Coloque-as em
+#                /etc/default/sigav-deploy (ou no ambiente) e o script faz
+#                login/logout no registry.
 #   DEPLOY_CONFIG_FILE  arquivo opcional com VAR=valor (default
 #                /etc/default/sigav-deploy) carregado antes dos defaults;
 #                variáveis já presentes no ambiente têm precedência.
@@ -63,6 +84,13 @@ COMPOSE_FILES="${COMPOSE_FILES:-${COMPOSE_FILE}}"
 RUN_BACKUP="${RUN_BACKUP:-1}"
 BACKUP_DIR="${BACKUP_DIR:-/opt/app/backups}"
 DEPLOY_USER="${DEPLOY_USER:-deploy}"
+# image = pull das imagens do GHCR (default, rápido); build = compila no host.
+DEPLOY_MODE="${DEPLOY_MODE:-image}"
+SIGAV_IMAGE_PREFIX="${SIGAV_IMAGE_PREFIX:-ghcr.io/defesatecnologia-lang/sigav}"
+# Tag das imagens: preenchida abaixo com o SHA do commit alvo (imutável).
+SIGAV_IMAGE_TAG="${SIGAV_IMAGE_TAG:-}"
+# Serviços de aplicação publicados como imagem (o caddy continua build local).
+APP_SERVICES=(backend frontend)
 
 cd "${APP_DIR}"
 
@@ -88,7 +116,49 @@ if ! git fetch --prune origin 2>&1 | tail -n2; then
 fi
 
 PREV_REF="$(git rev-parse --short HEAD)"
+# SHA completo anterior: necessário para o rollback por imagem (a tag é o SHA).
+PREV_COMMIT="$(git rev-parse HEAD)"
 log "iniciando deploy de ${TARGET_REF} (atual: ${PREV_REF}) em ${APP_DIR}"
+
+# --- Login opcional no GHCR (repo público: pull funciona sem credencial) -----
+GHCR_LOGGED_IN=0
+ghcr_login() {
+  if [ -n "${GHCR_USER:-}" ] && [ -n "${GHCR_TOKEN:-}" ]; then
+    log "autenticando no ghcr.io como ${GHCR_USER}"
+    # --password-stdin: a credencial não aparece na lista de processos.
+    if printf '%s' "${GHCR_TOKEN}" | docker login ghcr.io -u "${GHCR_USER}" --password-stdin >/dev/null 2>&1; then
+      GHCR_LOGGED_IN=1
+      log "login no ghcr.io concluído"
+    else
+      log "AVISO: login no ghcr.io falhou — seguindo sem credencial (pacotes públicos?)"
+    fi
+  else
+    log "sem GHCR_USER/GHCR_TOKEN: pull anônimo (ok para repositório público)"
+  fi
+}
+
+ghcr_logout() {
+  if [ "${GHCR_LOGGED_IN}" = "1" ]; then
+    # Não deixa o token do registry persistido em ~/.docker/config.json.
+    docker logout ghcr.io >/dev/null 2>&1 || true
+    GHCR_LOGGED_IN=0
+  fi
+}
+
+# --- Imagens: pull (modo image) com fallback para build local ----------------
+deploy_images() {
+  local tag="$1"
+  export SIGAV_IMAGE_TAG="${tag}"
+  export APP_VERSION="$(git describe --tags --always --dirty 2>/dev/null || git rev-parse --short HEAD)"
+  log "baixando imagens publicadas (${SIGAV_IMAGE_PREFIX}-{backend,frontend}:${tag})..."
+  if compose pull "${APP_SERVICES[@]}"; then
+    log "pull concluído: imagens ${tag} prontas no host"
+    DEPLOY_PULLED_IMAGE=1
+    return 0
+  fi
+  log "AVISO: pull falhou — fallback para build local (lento)"
+  compose build
+}
 
 wait_for_health() {
   local retries="${HEALTH_RETRIES:-60}" interval="${HEALTH_INTERVAL:-5}"
@@ -109,11 +179,24 @@ wait_for_health() {
 
 rollback() {
   log "ROLLBACK: voltando para ${PREV_REF}"
-  git checkout --detach "${PREV_REF}" 2>/dev/null || git checkout --detach "origin/main"
+  git checkout --detach "${PREV_COMMIT}" 2>/dev/null || git checkout --detach "origin/main"
   export APP_VERSION="$(git describe --tags --always --dirty 2>/dev/null || git rev-parse --short HEAD)"
-  compose build || true
+  if [ "${DEPLOY_MODE}" = "image" ]; then
+    # Se o deploy atual usou imagens publicadas, o rollback também volta por
+    # imagem (SHA anterior). Se a imagem antiga não existir no GHCR
+    # (ex.: deploy feito pelo fluxo antigo, só build local), o pull falha e o
+    # fallback recompila no host.
+    if [ "${DEPLOY_PULLED_IMAGE:-0}" = "1" ]; then
+      deploy_images "${PREV_COMMIT}" || true
+    else
+      compose build || true
+    fi
+  else
+    compose build || true
+  fi
   compose up -d --remove-orphans || true
   wait_for_health || log "AVISO: healthcheck falhou após rollback — intervenção manual necessária"
+  ghcr_logout
   log "ROLLBACK concluído em ${PREV_REF}"
 }
 
@@ -140,16 +223,27 @@ log "ref resolvido: ${TARGET_COMMIT}"
 # --- 4. Checkout do ref alvo (detached — deploy imutável) --------------------
 git checkout --detach "${TARGET_COMMIT}"
 TARGET_SHORT="$(git rev-parse --short HEAD)"
-# A versão do rodapé é gerada em build-time e vai para o frontend via build-arg.
-export APP_VERSION="$(git describe --tags --always --dirty 2>/dev/null || git rev-parse --short HEAD)"
-log "checkout concluído: ${TARGET_SHORT} (versão ${APP_VERSION})"
+# Tag imutável das imagens GHCR deste deploy (SHA completo). Com SIGAV_IMAGE_TAG
+# já definido no ambiente (manual), o valor é respeitado.
+SIGAV_IMAGE_TAG="${SIGAV_IMAGE_TAG:-${TARGET_COMMIT}}"
+log "checkout concluído: ${TARGET_SHORT} (imagem: ...${SIGAV_IMAGE_TAG: -12})"
 
-# --- 5. Build + up -----------------------------------------------------------
-log "build das imagens (${COMPOSE_FILES})..."
-if ! compose build; then
-  log "ERROR: build falhou" >&2
-  rollback
-  exit 2
+# --- 5. Imagens: pull (modo image) ou build (modo build) ---------------------
+if [ "${DEPLOY_MODE}" = "image" ]; then
+  ghcr_login
+  if ! deploy_images "${SIGAV_IMAGE_TAG}"; then
+    log "ERROR: pull e build falharam" >&2
+    rollback
+    exit 2
+  fi
+else
+  log "modo build: compilando imagens no host (${COMPOSE_FILES})..."
+  export APP_VERSION="$(git describe --tags --always --dirty 2>/dev/null || git rev-parse --short HEAD)"
+  if ! compose build; then
+    log "ERROR: build falhou" >&2
+    rollback
+    exit 2
+  fi
 fi
 
 log "subindo serviços (${COMPOSE_FILES})..."
@@ -173,4 +267,5 @@ if compose ps --format '{{.Service}}\t{{.Status}}' | grep -q "Restarting"; then
 fi
 
 log "deploy concluído com sucesso: ${TARGET_SHORT} (anterior: ${PREV_REF})"
+ghcr_logout
 exit 0

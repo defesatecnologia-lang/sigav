@@ -482,6 +482,95 @@ jobs:
           # (PNG base64 embutido no favicon.svg).
           extra_args: --json --exclude-paths .trufflehog-exclude
 
+  # =============================================================================
+  # Publicação das imagens de aplicação no GHCR.
+  #
+  # Motivo: sem isso, TODO deploy recompila tudo no servidor (o script
+  # scripts/deploy/deploy_sigav.sh fazia `docker compose build` no host:
+  # shared package, build de produção do Next.js, build do Nest e módulos
+  # nativos better-sqlite3/argon2 via node-gyp — dezenas de minutos por deploy).
+  # Com as imagens publicadas, o host apenas baixa camadas
+  # (`docker compose pull`) e reinicia os containers.
+  #
+  # Escopo: somente push na `main` — é o que o servidor consome. As tags são
+  # imutáveis por SHA (rollback determinístico para o commit anterior) e
+  # `latest` existe apenas para inspeção manual.
+  # =============================================================================
+  publish-images:
+    name: Publish Images (GHCR)
+    runs-on: ubuntu-latest
+    needs: [docker-build]
+    if: >-
+      github.event_name == 'push' &&
+      github.ref == 'refs/heads/main'
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@f548e57e544e1ff5a4c46bf1e1b8685f8e4a348a # v5
+        with:
+          # truffleHog e `git describe` (APP_VERSION) precisam do histórico.
+          fetch-depth: 0
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      # Versão exibida no rodapé (tag do git), gravada na imagem.
+      - name: Resolve app version from git
+        id: version
+        run: echo "value=$(git describe --tags --always --dirty)" >> "$GITHUB_OUTPUT"
+
+      - name: Login to GHCR
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      # API_URL=http://backend:8080 é o valor usado pelos compostes de produção
+      # (prod e lan-prod): SSR e middleware do Next chamam o backend pela rede
+      # interna do compose. Precisa ser idêntico ao que o build local usaria —
+      # se divergir, a imagem publicada aponta para o host errado.
+      # `runner`  → imagem do backend (combined: Nest + Next + Caddy interno)
+      # `frontend-runner` → imagem do frontend (Next.js standalone)
+      - name: Build and push backend image
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          file: ./Dockerfile
+          target: runner
+          push: true
+          # O servidor de produção é x86_64 (runner do GitHub é amd64). Se um
+          # dia o host for ARM64, habilite multi-arch (exige QEMU, build mais
+          # lento): platforms: linux/amd64,linux/arm64
+          platforms: linux/amd64
+          tags: |
+            ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}-backend:${{ github.sha }}
+            ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}-backend:latest
+          build-args: |
+            APP_VERSION=${{ steps.version.outputs.value }}
+            API_URL=http://backend:8080
+          # Mesmo motivo do job `docker-build`: a base é fixada por digest e o
+          # Trivy precisa ver o estado atual do índice apk (sem cache de
+          # leitura, a imagem publicada nunca congela pacotes desatualizados).
+          no-cache: true
+
+      - name: Build and push frontend image
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          file: ./Dockerfile
+          target: frontend-runner
+          push: true
+          platforms: linux/amd64
+          tags: |
+            ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}-frontend:${{ github.sha }}
+            ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}-frontend:latest
+          build-args: |
+            APP_VERSION=${{ steps.version.outputs.value }}
+            API_URL=http://backend:8080
+          no-cache: true
+
   e2e:
     name: E2E (Playwright)
     runs-on: ubuntu-latest
@@ -539,7 +628,9 @@ jobs:
   deploy:
     name: Deploy (produção)
     runs-on: ubuntu-latest
-    needs: [backend, frontend, e2e, docker-build]
+    # `publish-images` em `needs`: sem as imagens publicadas o script cairia
+    # no fallback de build local (deploy lento de novo) ou usaria `latest`.
+    needs: [backend, frontend, e2e, docker-build, publish-images]
     # O deploy só roda quando a infraestrutura de produção está configurada:
     # defina a variável de repositório DEPLOY_ENABLED=true e os secrets
     # DEPLOY_HOST/DEPLOY_USER/DEPLOY_PORT/DEPLOY_SSH_KEY. Sem isso o job é
@@ -581,5 +672,5 @@ jobs:
             -o ConnectTimeout=20 \
             -p "${DEPLOY_PORT:-22}" \
             "${DEPLOY_USER}@${DEPLOY_HOST}" \
-            "APP_DIR='${APP_DIR:-/opt/controle-share-videos-v1.0}' RUN_BACKUP=1 TARGET_REF='${TARGET_REF}' bash -s" \
-            < scripts/deploy/deploy-prod.sh
+            "APP_DIR='${APP_DIR:-/opt/controle-share-videos-v1.0}' RUN_BACKUP=1 TARGET_REF='${TARGET_REF}' DEPLOY_MODE=image bash -s" \
+            < scripts/deploy/deploy_sigav.sh

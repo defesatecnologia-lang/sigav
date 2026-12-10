@@ -1,6 +1,14 @@
 services:
   backend:
     container_name: controle-share-videos-backend
+    # Imagem publicada pelo CI (job `publish-images`) no GHCR, tagueada com o
+    # SHA do commit deployado. `docker compose pull` baixa as camadas já
+    # compiladas — o host não recompila (shared, Next, Nest, módulos nativos)
+    # a cada deploy. Default: imagem do próprio repositório; forks sobrescrevem
+    # SIGAV_IMAGE_PREFIX. O `build:` é mantido como fallback: use
+    # DEPLOY_MODE=build em scripts/deploy/deploy_sigav.sh (ou
+    # `docker compose build`) para compilar no host.
+    image: ${SIGAV_IMAGE_PREFIX:-ghcr.io/defesatecnologia-lang/sigav}-backend:${SIGAV_IMAGE_TAG:-latest}
     build:
       context: .
       dockerfile: Dockerfile
@@ -94,12 +102,17 @@ services:
 
   frontend:
     container_name: controle-share-videos-frontend
+    # Imagem publicada pelo CI (job `publish-images`) no GHCR — mesma formação
+    # do backend. O `build:`/args seguem válidos apenas no fallback
+    # DEPLOY_MODE=build; na imagem publicada o APP_VERSION e o
+    # API_URL=http://backend:8080 já vêm embutidos no build do CI.
+    image: ${SIGAV_IMAGE_PREFIX:-ghcr.io/defesatecnologia-lang/sigav}-frontend:${SIGAV_IMAGE_TAG:-latest}
     build:
       context: .
       dockerfile: Dockerfile
       target: frontend-runner
       args:
-        # Versão exibida no rodapé; exportada pelo deploy-prod.sh a cada deploy.
+        # Versão exibida no rodapé; exportada pelo deploy a cada deploy.
         - APP_VERSION=${APP_VERSION:-}
         # SSR/middleware Next e rewrites /api chamam o backend da rede interna.
         # Sem isto o default do Dockerfile (localhost:3000) aponta para o

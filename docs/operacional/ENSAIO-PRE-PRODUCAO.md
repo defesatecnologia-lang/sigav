@@ -523,6 +523,6 @@ ensaio, volte para o `Caddyfile.prod` e recrie os secrets com os valores reais.
 ## Anexo C — Rollback
 
 - **Ensaio:** basta `down -v` e repetir a Fase 4.
-- **Produção:** use `scripts/deploy/deploy-prod.sh` com `TARGET_REF` apontando
+- **Produção:** use `scripts/deploy/deploy_sigav.sh` com `TARGET_REF` apontando
   para a tag anterior; o script já faz backup e rollback automático em falha
   de healthcheck. Detalhes em `docs/rollback-runbook.md`.

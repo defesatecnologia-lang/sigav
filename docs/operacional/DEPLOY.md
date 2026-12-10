@@ -58,6 +58,11 @@ ss -ltnp 'sport = :80 or sport = :443'   # deve virar vazio
 | `docker-compose.prod.yml` | Produção com secrets em arquivo (`docker compose up`, não-Swarm) | arquivos `0600` em `scripts/secrets` (`*_FILE`) | bind mounts em `/mnt/sstv-sigav` (RAID6 externo) |
 | `docker-compose.local.yml` | Teste local (HTTP, sem TLS) | `.env.local` | volume nomeado (backend-data) |
 | `docker-compose.preprod.yml` | Ensaio pré-produção no servidor final (sobe sobre o `prod`, TLS interno por IP) | Docker secrets (ensaio) | bind mounts em `/mnt/sstv-sigav` |
+
+> **Imagens prontas do GHCR:** o `docker-compose.prod.yml` (e o overlay
+> `docker-compose.lan-prod.yml`) referenciam as imagens publicadas pelo CI
+> (`ghcr.io/defesatecnologia-lang/sigav-backend:<sha>` e `-frontend:<sha>`) em
+> vez de compilar no host. Ver §5.3.
 | `docker-compose.monitoring.yml` | Stack de observabilidade (prometheus, grafana, loki, promtail) | — | — |
 
 > Detalhes de cada variante em `README.md` → "Docker Compose (variantes)".
@@ -244,6 +249,40 @@ de senha (regra `passwordMustChange`).
    `general.appUrl`, `share.maxExpiration`, `share.defaultExpiration`.
 3. Criar usuários dos papéis `operador` / `auditor` conforme a equipe.
 4. (Opcional) Configurar SMTP em `Administração → Configurações → smtp`.
+
+### 5.3 Imagens do GHCR — deploy sem compilar no host
+
+Nos compostes de produção (`docker-compose.prod.yml` +
+`docker-compose.lan-prod.yml`), `backend` e `frontend` usam **imagens
+publicadas pelo CI** no GitHub Container Registry, tagueadas com o SHA do
+commit:
+
+```bash
+# deploy automático (workflow): DEPLOY_MODE=image → apenas baixa as camadas
+docker compose -f docker-compose.prod.yml pull backend frontend
+docker compose -f docker-compose.prod.yml up -d
+```
+
+Prefixos e tag são configuráveis (defaults já apontam para este repositório):
+
+| Variável | Default | Uso |
+|---|---|---|
+| `SIGAV_IMAGE_PREFIX` | `ghcr.io/defesatecnologia-lang/sigav` | origem das imagens (forks sobrescrevem) |
+| `SIGAV_IMAGE_TAG` | `latest` (manual) | o script de deploy exporta o **SHA completo** do commit |
+
+Pontos de atenção:
+
+- **Sem credencial:** o repositório é público, então `docker compose pull`
+  funciona anonimamente. Se os pacotes ficarem privados, defina `GHCR_USER` /
+  `GHCR_TOKEN` em `/etc/default/sigav-deploy`.
+- **Fallback de build:** o `build:` segue no compose. Para compilar no host
+  (GHCR indisponível, teste de alteração local), use
+  `DEPLOY_MODE=build ./scripts/deploy/deploy_sigav.sh` ou
+  `docker compose build` — o deploy fica lento como antes.
+- **Arquitetura:** as imagens são publicadas em `linux/amd64`. Em host ARM64,
+  habilite multi-arch no job `publish-images` do CI.
+- **`caddy`** continua com build local no compose (imagem pequena e raramente
+  muda); `docker compose up -d` a reutiliza sem reconstruir quando nada muda.
 
 ---
 
@@ -436,7 +475,7 @@ curl -kfsS https://10.10.10.153:5000/api/health
 ```
 
 O deploy automático também aceita o overlay: defina `COMPOSE_FILES` no ambiente
-do `scripts/deploy/deploy-prod.sh` (ou no job de deploy do GitHub Actions). Para
+do `scripts/deploy/deploy_sigav.sh` (ou no job de deploy do GitHub Actions). Para
 executar só o script no host, coloque as mesmas variáveis em
 `/etc/default/sigav-deploy`, que é carregado automaticamente; o script continua
 aceitando `COMPOSE_FILE` para um único arquivo.
