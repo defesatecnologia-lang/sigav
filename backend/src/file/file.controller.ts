@@ -26,7 +26,7 @@ import { FileService } from "./file.service";
 import { UploadQueryDTO } from "./dto/uploadQuery.dto";
 import { DownloadLimitGuard } from "./guard/downloadLimit.guard";
 import mime from "mime-types";
-import range from "range-parser";
+import { combineRanges, parse } from "range-parser";
 import { HttpStatus } from "@nestjs/common";
 import { getRequestIp, getRequestUserAgent } from "../utils/request.util";
 import { GetUser } from "../auth/decorator/getUser.decorator";
@@ -563,12 +563,21 @@ export class FileController {
       const meta = await this.fileService.getFileMetaData(shareId, fileId);
       const fullSize = Number(meta.size);
 
-      const ranges = range(fullSize, rangeHeader, { combine: true });
-      if (ranges === -1) {
+      // range-parser 2.x: parse() retorna { code, type, ranges } e
+      // combineRanges() é separado. Mantém o comportamento anterior:
+      // header malformado/inválido (code & 1) cai no 200 com o arquivo
+      // inteiro; sem ranges satisfazíveis, responde 416.
+      const parsedRange = parse(fullSize, rangeHeader);
+      const invalidRange = (parsedRange.code & 1) !== 0;
+
+      if (!invalidRange && parsedRange.ranges.length === 0) {
         res.set({ "Content-Range": `bytes */${fullSize}` });
         return res.status(HttpStatus.REQUESTED_RANGE_NOT_SATISFIABLE).end();
       }
-      if (ranges !== -2 && ranges.length > 0) {
+
+      const ranges = invalidRange ? [] : combineRanges(parsedRange.ranges);
+
+      if (ranges.length > 0) {
         const { start, end } = ranges[0];
         const rangedFile = await this.fileService.get(shareId, fileId, {
           start,
