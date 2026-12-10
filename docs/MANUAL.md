@@ -329,7 +329,7 @@ Ver `docs/operacional/BACKUP_RESTORE.md`.
 
 ### 10.1 Deploy com um único comando (padrão)
 
-O `scripts/deploy/deploy-prod.sh` faz tudo sozinho: `git fetch`, backup,
+O `scripts/deploy/deploy_sigav.sh` faz tudo sozinho: `git fetch`, backup,
 checkout do SHA de `origin/main`, build, `up -d` e healthcheck com rollback
 automático. Não é preciso passar variáveis na execução — configure uma vez no
 host:
@@ -366,7 +366,7 @@ git checkout main
 git pull --ff-only origin main
 
 # 2. Deploy (o log deve mostrar os dois compose files)
-./scripts/deploy/deploy-prod.sh
+./scripts/deploy/deploy_sigav.sh
 
 # 3. Verificar
 curl -kfsS https://10.10.10.153:5000/api/health
@@ -426,7 +426,7 @@ curl -kfsS https://10.10.10.153:5000/api/health
 | **Produção (HTTPS + domínio)** | `DOMAIN=... ACME_EMAIL=... ADMIN_PASSWORD=... JWT_SECRET=... docker compose up -d --build` |
 | **Produção IP (HTTP)** | `CADDYFILE=ip ADMIN_PASSWORD=... JWT_SECRET=... docker compose up -d --build` |
 | **Produção Swarm/disco local** | `docker compose -f docker-compose.prod.yml up -d` |
-| **Deploy produção (1 comando)** | `cd /opt/sistemas/sigav && ./scripts/deploy/deploy-prod.sh` |
+| **Deploy produção (1 comando)** | `cd /opt/sistemas/sigav && ./scripts/deploy/deploy_sigav.sh` |
 | **Produção LAN (sem domínio)** | `docker compose -f docker-compose.prod.yml -f docker-compose.lan-prod.yml up -d --build` |
 | **Monitoramento** | `docker compose -f docker-compose.yml -f docker-compose.monitoring.yml up -d` |
 | **Parar dev** | `docker compose --env-file .env.local -f docker-compose.local.yml down` |

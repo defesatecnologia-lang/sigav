@@ -14,25 +14,53 @@ verdadeiras.
 1. O evento é um **push na branch `main`** (branches `fix/*` não fazem deploy).
 2. A variável de repositório **`DEPLOY_ENABLED`** existe e vale exatamente
    `true`.
-3. Os jobs `Backend`, `Frontend`, `E2E (Playwright)` e `Build Docker Images`
-   terminaram com sucesso.
+3. Os jobs `Backend`, `Frontend`, `E2E (Playwright)`, `Build Docker Images` e
+   `Publish Images (GHCR)` terminaram com sucesso.
 4. Os **4 secrets** de deploy existem e são válidos.
 
 Fluxo resumido:
 
 ```text
 push na main
-   └─ CI: backend + frontend + e2e + build docker
-        └─ Deploy (produção)  [environment: production]
-             └─ SSH no servidor
-                  └─ scripts/deploy/deploy-prod.sh
-                       ├─ backup pré-deploy (RUN_BACKUP=1)
-                       ├─ git fetch + checkout do SHA deployado
-                       ├─ docker compose build
-                       ├─ docker compose up -d
-                       ├─ healthcheck do backend
-                       └─ rollback automático em caso de falha
+   └─ CI: backend + frontend + e2e + build docker (+ Trivy)
+        └─ publish-images (GHCR): backend e frontend tagueados com o SHA
+             └─ Deploy (produção)  [environment: production]
+                  └─ SSH no servidor
+                       └─ scripts/deploy/deploy_sigav.sh (DEPLOY_MODE=image)
+                            ├─ backup pré-deploy (RUN_BACKUP=1)
+                            ├─ git fetch + checkout do SHA deployado
+                            ├─ docker compose pull   ← imagens já compiladas
+                            ├─ docker compose up -d
+                            ├─ healthcheck do backend
+                            └─ rollback automático em caso de falha
 ```
+
+### Imagens Docker (por que o deploy ficou rápido)
+
+Antes o deploy **compilava tudo no servidor** a cada push (`docker compose
+build` no host): pacote shared, build de produção do Next.js, build do Nest e
+módulos nativos (better-sqlite3/argon2 via node-gyp) — dezenas de minutos.
+
+Agora o job **`publish-images`** (só em push na `main`, depois do build e do
+Trivy) publica no GHCR:
+
+| Imagem | Target do Dockerfile | Tags |
+|---|---|---|
+| `ghcr.io/<org>/<repo>-backend` | `runner` (Nest + Next + Caddy interno) | `<sha-do-commit>`, `latest` |
+| `ghcr.io/<org>/<repo>-frontend` | `frontend-runner` (Next standalone) | `<sha-do-commit>`, `latest` |
+
+Os `docker-compose.prod.yml` referenciam essas imagens
+(`image: ghcr.io/...-backend:${SIGAV_IMAGE_TAG:-latest}`) e o script de deploy
+exporta `SIGAV_IMAGE_TAG` com o **SHA completo do commit** — deploy e rollback
+são sempre imutáveis. O `build:` continua no compose como **fallback**:
+`DEPLOY_MODE=build` no script, ou `docker compose build` no host.
+
+- O repositório é **público** → `docker compose pull` no servidor não precisa de
+  credencial. Se um dia os pacotes ficarem privados, defina `GHCR_USER` /
+  `GHCR_TOKEN` em `/etc/default/sigav-deploy` (o script faz login e logout no
+  registry).
+- As imagens são publicadas em **linux/amd64**. Em host ARM64, habilite
+  multi-arch no job (comentário no workflow) — o build do CI fica mais lento.
 
 O job usa `environment: production`. Isso permite adicionar regras de proteção
 (ex.: aprovação manual) em **Settings → Environments → production**.
@@ -275,7 +303,7 @@ padrões do script.
 
 ### 4.1 Compose diferente de `docker-compose.prod.yml`
 
-O script `scripts/deploy/deploy-prod.sh` usa por padrão
+O script `scripts/deploy/deploy_sigav.sh` usa por padrão
 `docker-compose.prod.yml`. Se o servidor usa `docker-compose.yml`, edite o
 step `Deploy via SSH` em `.github/workflows/ci.yml` e passe `COMPOSE_FILE` no
 comando remoto:
@@ -290,8 +318,9 @@ comando remoto:
             "APP_DIR='/opt/controle-share-videos-v1.0' \
              RUN_BACKUP=1 \
              TARGET_REF='${TARGET_REF}' \
+             DEPLOY_MODE=image \
              COMPOSE_FILE='docker-compose.yml' bash -s" \
-            < scripts/deploy/deploy-prod.sh
+            < scripts/deploy/deploy_sigav.sh
 ```
 
 ### 4.2 Caminho do repositório diferente
@@ -321,6 +350,7 @@ Para levar `GPG_RECIPIENT` ao servidor via GitHub, crie o secret
 
 ```yaml
             "APP_DIR='...' RUN_BACKUP=1 TARGET_REF='${TARGET_REF}' \
+             DEPLOY_MODE=image \
              GPG_RECIPIENT='${{ secrets.GPG_RECIPIENT }}' bash -s"
 ```
 
@@ -359,7 +389,7 @@ Basta executá-lo sem variáveis:
 
 ```bash
 cd /opt/controle-share-videos-v1.0
-./scripts/deploy/deploy-prod.sh
+./scripts/deploy/deploy_sigav.sh
 ```
 
 O padrão faz `git fetch --prune origin`, deploya `origin/main`, usa
@@ -416,22 +446,29 @@ docker compose logs --tail=200 backend
 
 ## 7. Rollback
 
-O script faz rollback automático quando `build`, `up` ou o healthcheck falham.
-Códigos de saída:
+O script faz rollback automático quando `pull`, `up` ou o healthcheck falham.
+No modo imagem (default) o rollback também é por imagem: volta para a tag do
+SHA anterior. Códigos de saída:
 
 | Código | Significado |
 |---|---|
 | `0` | deploy concluído com sucesso |
-| `1` | falha antes do checkout/build (nada foi alterado) |
+| `1` | falha antes do checkout/pull (nada foi alterado) |
 | `2` | deploy falhou e o rollback foi executado |
 
-Rollback manual:
+Rollback manual (modo imagem, default):
 
 ```bash
 cd /opt/controle-share-videos-v1.0
-git fetch --prune origin
-git checkout --detach <commit-anterior>
-docker compose up -d --build
+DEPLOY_MODE=image SIGAV_IMAGE_TAG=<sha-completo-anterior> \
+  TARGET_REF=<sha-completo-anterior> ./scripts/deploy/deploy_sigav.sh
+```
+
+Rollback manual (modo build — compila no host):
+
+```bash
+cd /opt/controle-share-videos-v1.0
+DEPLOY_MODE=build TARGET_REF=<sha-anterior> ./scripts/deploy/deploy_sigav.sh
 ```
 
 > Após um deploy automático, o repositório fica em **detached HEAD** no SHA
@@ -455,8 +492,11 @@ Se a migração do Prisma for incompatível, restaure o backup conforme
 | `detected dubious ownership` | Dono do diretório diferente do usuário do deploy | Ajustar `chown` ou `safe.directory` (§2.2) |
 | `backup pré-deploy falhou` | `sqlite3`/`gpg` ausente, `GPG_RECIPIENT` vazio ou `DB_FILE` errado | Corrigir §2.4 antes de reativar |
 | `no such file or directory: docker-compose.prod.yml` | Compose errado para o servidor | Ajustar `COMPOSE_FILE` (§4.1) |
+| `pull falhou — fallback para build local` no log do deploy | Imagem do SHA ainda não publicada (job `publish-images` não rodou), GHCR inacessível ou — se os pacotes forem privados — falta de credencial | Conferir o job `publish-images` no run; para pacotes privados, `GHCR_USER`/`GHCR_TOKEN` em `/etc/default/sigav-deploy`; para forçar build: `DEPLOY_MODE=build` |
+| `unauthorized: authentication required` no `docker compose pull` | Repositório/pacotes privados e host sem credencial | Configurar `GHCR_USER`/`GHCR_TOKEN` (§1) |
+| `no matching manifest for linux/amd64` | Host com arquitetura diferente da publicada (ex.: ARM64) | Habilitar multi-arch no job `publish-images` (comentário no workflow) |
 | `dependency failed to start` / `unhealthy` | Aplicação não subiu | Ver `docker compose logs`; o script executa rollback (exit `2`) |
-| Deploy não inicia mesmo com CI verde | Algum job da cadeia (`backend`, `frontend`, `e2e`, `docker-build`) falhou | Corrigir o job vermelho primeiro |
+| Deploy não inicia mesmo com CI verde | Algum job da cadeia (`backend`, `frontend`, `e2e`, `docker-build`, `publish-images`) falhou | Corrigir o job vermelho primeiro |
 
 ---
 
@@ -479,7 +519,7 @@ Se a migração do Prisma for incompatível, restaure o backup conforme
 ## 10. Referências
 
 - `.github/workflows/ci.yml` — definição do job `Deploy (produção)`
-- `scripts/deploy/deploy-prod.sh` — script executado no servidor
+- `scripts/deploy/deploy_sigav.sh` — script executado no servidor
 - `scripts/backup.sh` — backup pré-deploy
 - `docs/operacional/DEPLOY.md` — implantação e upgrade manual
 - `docs/operacional/BACKUP_RESTORE.md` — backup e restore

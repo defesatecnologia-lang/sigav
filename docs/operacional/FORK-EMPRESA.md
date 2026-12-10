@@ -253,7 +253,7 @@ restar `github.com/elciomsantos/...` em json/yml/md, fora da própria doc do for
 
 ## 6. Host de produção apontando para o repo da empresa
 
-O deploy (`scripts/deploy/deploy-prod.sh`) faz `git fetch origin` no clone do
+O deploy (`scripts/deploy/deploy_sigav.sh`) faz `git fetch origin` no clone do
 host — o `origin` deve ser o **repo da empresa**:
 
 ```bash
@@ -327,7 +327,7 @@ lá). Nunca configure `DEPLOY_ENABLED` no repo pessoal — o upstream não deplo
 |---|---|
 | Fork criado no lugar errado | Delete o fork (não há estado no host ainda) e refaça o §3 |
 | CI da empresa vermelho por permissão | Revisar §4.1 (ID tokens / write permissions) — causa mais comum |
-| Deploy apontou para o repo errado | `git remote set-url origin ...` no host (§6) — o deploy-prod.sh usa o `TARGET_REF` enviado pelo workflow, o clone apenas resolve o ref via origin |
+| Deploy apontou para o repo errado | `git remote set-url origin ...` no host (§6) — o deploy_sigav.sh usa o `TARGET_REF` enviado pelo workflow, o clone apenas resolve o ref via origin |
 | Precisar voltar ao repo pessoal como canonical | Rode `update-repo-urls.sh elciomsantos/controle-share-videos-v1.0` no clone e reaponte o host — o script aceita qualquer destino |
 
 ---

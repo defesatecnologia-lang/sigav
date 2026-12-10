@@ -91,7 +91,7 @@ docker compose -f docker-compose.prod.yml config | grep -E 'DATA_ROOT|DATABASE_U
 docker compose -f docker-compose.prod.yml up -d --build
 ```
 
-> O `scripts/deploy/deploy-prod.sh` repassa o ambiente do host ao `docker
+> O `scripts/deploy/deploy_sigav.sh` repassa o ambiente do host ao `docker
 > compose`; exporte `DATA_ROOT` no shell de deploy (ou no serviço systemd/CI)
 > caso queira trocar o caminho padrão.
 

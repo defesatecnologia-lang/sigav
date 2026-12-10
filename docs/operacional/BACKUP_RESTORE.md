@@ -46,7 +46,7 @@ DB_FILE=/mnt/sstv-sigav/controle-videos.db \
 
 ### 2.2 Backup pré-deploy
 
-O `scripts/deploy/deploy-prod.sh` executa o backup automaticamente antes de
+O `scripts/deploy/deploy_sigav.sh` executa o backup automaticamente antes de
 cada deploy quando chamado com `RUN_BACKUP=1` (é o padrão do job `deploy` do
 CI). Se o backup falhar, **o deploy é abortado**.
 

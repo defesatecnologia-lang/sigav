@@ -84,7 +84,7 @@ Itens 5.5–5.8 podem ficar agendados, desde que com data e responsável registr
 
 ```bash
 # No host, via script padrão do repo:
-APP_DIR=/opt/controle-share-videos-v1.0 RUN_BACKUP=1 TARGET_REF=<sha-anterior> bash scripts/deploy/deploy-prod.sh
+APP_DIR=/opt/controle-share-videos-v1.0 RUN_BACKUP=1 TARGET_REF=<sha-anterior> bash scripts/deploy/deploy_sigav.sh
 # Ou restore completo:
 bash scripts/backup/restore.sh <backup-mais-recente>
 ```
