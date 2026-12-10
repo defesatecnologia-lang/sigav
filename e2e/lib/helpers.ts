@@ -60,13 +60,16 @@ export async function uploadFiles(
   // Espera a página de upload carregar (botão "Carregar Videos").
   await expect(page.getByRole("button", { name: "Carregar Videos" })).toBeVisible();
 
-  // Define os arquivos no input oculto de arquivos (webkitdirectory). Para inputs
-  // com webkitdirectory o Playwright exige um diretório real no disco.
+  // Define os arquivos no input oculto de seleção de arquivos.
+  // O Dropzone expõe dois inputs: arquivos (sem webkitdirectory) e pasta
+  // (webkitdirectory). Usamos o de arquivos, alinhado ao botão principal.
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "e2e-upload-"));
-  for (const f of files) {
-    fs.writeFileSync(path.join(tmpDir, f.name), f.content);
-  }
-  await page.locator('input[type="file"]').setInputFiles(tmpDir);
+  const filePaths = files.map((f) => {
+    const p = path.join(tmpDir, f.name);
+    fs.writeFileSync(p, f.content);
+    return p;
+  });
+  await page.locator('input[type="file"]:not([webkitdirectory])').setInputFiles(filePaths);
 
   // Com autoOpenShareModal=true, o modal de criação abre automaticamente.
   const modal = page.getByRole("dialog");
