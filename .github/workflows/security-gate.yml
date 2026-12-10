@@ -343,7 +343,7 @@ jobs:
       # limit-severities-for-sarif=true mantém o filtro CRITICAL,HIGH no
       # relatório e no código de saída.
       - name: Run Trivy scanner (backend)
-        uses: aquasecurity/trivy-action@38b337fff0a2f984d5be173c99e3f633438167ec # master
+        uses: aquasecurity/trivy-action@475ab18123c21804f6ef7a5d0f5c80d7f136cc78 # master
         with:
           image-ref: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}-backend:test
           format: 'sarif'
@@ -355,7 +355,7 @@ jobs:
           vuln-type: 'os,library'
 
       - name: Run Trivy scanner (frontend)
-        uses: aquasecurity/trivy-action@38b337fff0a2f984d5be173c99e3f633438167ec # master
+        uses: aquasecurity/trivy-action@475ab18123c21804f6ef7a5d0f5c80d7f136cc78 # master
         with:
           image-ref: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}-frontend:test
           format: 'sarif'
