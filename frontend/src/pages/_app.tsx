@@ -359,6 +359,12 @@ function App({ Component, pageProps }: AppProps) {
                         <Header />
                         <Container
                           className="app-content"
+                          // A home amplia a imagem institucional até ~210px
+                          // das bordas laterais da viewport: o Container
+                          // fluido (sem o max-width padrão) e sem padding
+                          // lateral deixa a página (index.tsx) controlar
+                          // esse respiro. As demais telas seguem no padrão.
+                          fluid={router.pathname === "/" || undefined}
                           size={
                             [
                               "/admin/download-logs",
@@ -380,6 +386,9 @@ function App({ Component, pageProps }: AppProps) {
                             display: "flex",
                             flexDirection: "column",
                             flexGrow: 1,
+                            ...(router.pathname === "/"
+                              ? { paddingInline: 0 }
+                              : {}),
                           }}
                         >
                           <Component {...pageProps} />
