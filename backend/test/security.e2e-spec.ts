@@ -42,6 +42,21 @@ describe("Security test suite §35 (e2e)", () => {
     return res.body.token as string;
   }
 
+  // O servidor verifica o TOTP com tolerância zero (epochTolerance=0 do
+  // otplib): um código gerado nos últimos segundos da janela de 30s expira
+  // antes da verificação e o signIn/totp responde 400 "invalid code" —
+  // flake intermitente de CI. Gerar o código só com margem na janela atual.
+  async function generateTotp(secret: string) {
+    const periodMs = 30_000;
+    const remainingMs = periodMs - (Date.now() % periodMs);
+    if (remainingMs < 3_000) {
+      await new Promise((resolve) =>
+        setTimeout(resolve, remainingMs + 100),
+      );
+    }
+    return generate({ secret });
+  }
+
   async function signInTotp(server: Agent) {
     const token = await getCsrf(server);
     const signIn = await server
@@ -53,7 +68,7 @@ describe("Security test suite §35 (e2e)", () => {
     await server
       .post("/api/auth/signIn/totp")
       .set("x-csrf-token", token)
-      .send({ loginToken, totp: await generate({ secret: totpSecret }) })
+      .send({ loginToken, totp: await generateTotp(totpSecret) })
       .expect(200);
     return token;
   }
@@ -114,7 +129,7 @@ describe("Security test suite §35 (e2e)", () => {
     await bootstrap
       .post("/api/auth/totp/enroll/verify")
       .set("x-csrf-token", csrfToken)
-      .send({ loginToken, code: await generate({ secret: totpSecret }) })
+      .send({ loginToken, code: await generateTotp(totpSecret) })
       .expect(201);
 
     // Bootstrap segundo usuário (operador, sem TOTP — não é admin).
