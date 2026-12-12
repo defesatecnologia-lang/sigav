@@ -1,6 +1,7 @@
-import { Button, Center, Group } from "@mantine/core";
+import { Button, Center, Menu } from "@mantine/core";
 import React, { useRef } from "react";
 import { FormattedMessage } from "react-intl";
+import { TbChevronDown, TbFiles, TbFolder } from "react-icons/tb";
 import useTranslate from "../../hooks/useTranslate.hook";
 import { FileUpload } from "../../types/File.type";
 import { byteToHumanSizeString } from "../../utils/fileSize.util";
@@ -87,6 +88,10 @@ const Dropzone = ({
     emitFiles(files);
   };
 
+  const handleFileClick = () => {
+    fileInputRef.current?.click();
+  };
+
   const handleFolderClick = () => {
     if (isFileSystemAccessSupported()) {
       void handlePickDirectory();
@@ -116,31 +121,35 @@ const Dropzone = ({
         onChange={handleFolderSelect}
       />
       <Center>
-        <Group gap="sm">
-          <Button
-            variant="filled"
-            size="lg"
-            radius="xl"
-            disabled={isUploading}
-            onClick={() => fileInputRef.current?.click()}
-            leftSection={<img src="/img/images/subir.png" alt="" width={22} height={22} />}
-          >
-            {currentFilesSize > 0 ? (
-              <FormattedMessage id="upload.button.folder.append" />
-            ) : (
-              "Carregar Videos"
-            )}
-          </Button>
-          <Button
-            variant="light"
-            size="lg"
-            radius="xl"
-            disabled={isUploading}
-            onClick={handleFolderClick}
-          >
-            <FormattedMessage id="upload.button.selectFolder" />
-          </Button>
-        </Group>
+        {/* Um único botão: um <input type="file"> não mistura arquivo(s) e pasta
+            (com webkitdirectory o seletor vira só de pastas; sem ele, só de
+            arquivos), então o botão abre um menu com os dois modos. */}
+        <Menu position="bottom" withinPortal shadow="md">
+          <Menu.Target>
+            <Button
+              variant="filled"
+              size="lg"
+              radius="xl"
+              disabled={isUploading}
+              leftSection={<img src="/img/images/subir.png" alt="" width={22} height={22} />}
+              rightSection={<TbChevronDown size={16} />}
+            >
+              {currentFilesSize > 0 ? (
+                <FormattedMessage id="upload.button.folder.append" />
+              ) : (
+                "Carregar Videos"
+              )}
+            </Button>
+          </Menu.Target>
+          <Menu.Dropdown>
+            <Menu.Item onClick={handleFileClick} leftSection={<TbFiles size={16} />}>
+              <FormattedMessage id="upload.button.selectFiles" />
+            </Menu.Item>
+            <Menu.Item onClick={handleFolderClick} leftSection={<TbFolder size={16} />}>
+              <FormattedMessage id="upload.button.selectFolder" />
+            </Menu.Item>
+          </Menu.Dropdown>
+        </Menu>
       </Center>
     </div>
   );
