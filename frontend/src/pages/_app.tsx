@@ -293,6 +293,8 @@ function App({ Component, pageProps }: AppProps) {
     return regex.test(route) || regex.test(router.pathname);
   });
 
+  const isHomeRoute = router.pathname === "/";
+
   return (
     <>
       <Head>
@@ -342,18 +344,38 @@ function App({ Component, pageProps }: AppProps) {
                   <>
                     <Stack
                       justify="space-between"
-                      style={{ minHeight: "100vh" }}
+                      style={{
+                        minHeight: "100vh",
+                        // Home sem rolagem: altura fixa na viewport (dvh
+                        // acompanha a barra do navegador móvel) em vez de só
+                        // minHeight. Com os minHeight: 0 dos elos flex abaixo,
+                        // a imagem (index.tsx) fica limitada ao espaço entre
+                        // cabeçalho e rodapé em qualquer resolução — antes a
+                        // largura de 100% dirigia a altura dela para além da
+                        // viewport (ex.: 1500px ⇒ 1188px de altura em 1920×1080)
+                        // e o Stack crescia junto, criando a rolagem. overflow
+                        // hidden é a trava final: a home nunca rola, nem que
+                        // um filho estoure. As demais telas seguem rolando
+                        // normalmente (minHeight apenas).
+                        ...(isHomeRoute
+                          ? { height: "100dvh", overflow: "hidden" }
+                          : {}),
+                      }}
                     >
                       {/* A coluna do meio ocupa a altura restante para que a
                           página preencha exatamente o espaço entre o cabeçalho
                           e o rodapé — sem ela, um conteúdo com minHeight: 100vh
                           (tela de upload) estourava a viewport e criava a barra
-                          de rolagem. */}
+                          de rolagem. Na home ela também tem minHeight: 0:
+                          sem isso, min-height: auto impede o encolhimento
+                          abaixo do conteúdo e a cadeia flex não limita a
+                          imagem (ver Stack acima). */}
                       <div
                         style={{
                           display: "flex",
                           flexDirection: "column",
                           flexGrow: 1,
+                          ...(isHomeRoute ? { minHeight: 0 } : {}),
                         }}
                       >
                         <Header />
@@ -364,7 +386,7 @@ function App({ Component, pageProps }: AppProps) {
                           // fluido (sem o max-width padrão) e sem padding
                           // lateral deixa a página (index.tsx) controlar
                           // esse respiro. As demais telas seguem no padrão.
-                          fluid={router.pathname === "/" || undefined}
+                          fluid={isHomeRoute || undefined}
                           size={
                             [
                               "/admin/download-logs",
@@ -386,8 +408,12 @@ function App({ Component, pageProps }: AppProps) {
                             display: "flex",
                             flexDirection: "column",
                             flexGrow: 1,
-                            ...(router.pathname === "/"
-                              ? { paddingInline: 0 }
+                            // minHeight: 0 na home fecha a cadeia flex
+                            // iniciada no Stack: é ele que impede este
+                            // Container de ser esticado pela altura natural
+                            // da imagem em vez da altura disponível.
+                            ...(isHomeRoute
+                              ? { paddingInline: 0, minHeight: 0 }
                               : {}),
                           }}
                         >

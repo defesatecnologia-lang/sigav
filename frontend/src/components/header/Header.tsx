@@ -257,7 +257,11 @@ const Header = () => {
         className="app-header"
         h={HEADER_HEIGHT}
         mb={0}
-        style={{ zIndex: 1 }}
+        // flexShrink: 0 — na home o layout tem altura fixa (100dvh, _app.tsx)
+        // e itens flex encolhem proporcionalmente à base: sem travar, o
+        // cabeçalho perdia altura para o Container (60px ⇒ ~46px) e o logo
+        // podia ser cortado em telas baixas/largas.
+        style={{ zIndex: 1, flexShrink: 0 }}
       >
         <Container
           style={{
@@ -301,6 +305,9 @@ const Header = () => {
               borderTopLeftRadius: 0,
               overflow: "hidden",
               width: "100%",
+              // Idem ao cabeçalho: o menu mobile não pode ser comprimido pela
+              // cadeia flex da home (altura fixa) ao ser aberto.
+              flexShrink: 0,
               ...styles,
             }}
             withBorder
