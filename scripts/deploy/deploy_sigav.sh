@@ -24,6 +24,7 @@
 #   APP_DIR=/opt/controle-share-videos-v1.0 \
 #   COMPOSE_FILE=docker-compose.prod.yml \
 #   RUN_BACKUP=0 \
+#   IMAGE_CLEANUP=0 \
 #   DEPLOY_MODE=build \
 #   HEALTH_TIMEOUT=600 \
 #   ./scripts/deploy/deploy_sigav.sh
@@ -36,6 +37,9 @@
 #     "docker-compose.prod.yml docker-compose.lan-prod.yml"
 #   RUN_BACKUP   1 para executar scripts/backup.sh antes do deploy (default 1).
 #                Em produção exige GPG_RECIPIENT no ambiente do usuário de deploy.
+#   IMAGE_CLEANUP 1 (default) apaga as imagens antigas de
+#                sigav-{backend,frontend} após um deploy bem-sucedido, mantendo
+#                a atual e a anterior (rollback); 0 desativa a limpeza.
 #   DEPLOY_MODE  image (default) ou build — ver "Modos de deploy" acima.
 #   SIGAV_IMAGE_PREFIX  prefixo das imagens GHCR
 #                (default ghcr.io/defesatecnologia-lang/sigav; forks sobrescrevem).
@@ -87,6 +91,7 @@ COMPOSE_FILE="${COMPOSE_FILE:-docker-compose.prod.yml}"
 # COMPOSE_FILE continua funcionando para compatibilidade com o CI atual.
 COMPOSE_FILES="${COMPOSE_FILES:-${COMPOSE_FILE}}"
 RUN_BACKUP="${RUN_BACKUP:-1}"
+IMAGE_CLEANUP="${IMAGE_CLEANUP:-1}"
 BACKUP_DIR="${BACKUP_DIR:-/opt/app/backups}"
 DEPLOY_USER="${DEPLOY_USER:-deploy}"
 # image = pull das imagens do GHCR (default, rápido); build = compila no host.
@@ -204,6 +209,51 @@ wait_for_health() {
   return 1
 }
 
+# --- Limpeza de imagens antigas ---------------------------------------------
+# Cada deploy baixa as imagens com a tag do SHA (imutável, para o rollback),
+# mas o Docker não apaga a imagem da tag anterior — sem isto o host acumula um
+# par de imagens por deploy. Mantém a atual e a anterior, remove as demais tags
+# de sigav-{backend,frontend} e as imagens dangling de um build de fallback /
+# rebuild do caddy. Nada de `prune -a`: apagaria imagens de outras stacks.
+cleanup_old_images() {
+  if [ "${IMAGE_CLEANUP}" != "1" ]; then
+    return 0
+  fi
+  log "limpeza: removendo imagens antigas (mantém atual + anterior p/ rollback)..."
+  local svc repo tag keep_id ref img_id kid keep
+  local -a keep_ids=()
+  for svc in "${APP_SERVICES[@]}"; do
+    repo="${SIGAV_IMAGE_PREFIX}-${svc}"
+    keep_ids=()
+    for tag in "${SIGAV_IMAGE_TAG}" "${TARGET_COMMIT:-}" "${PREV_COMMIT:-}"; do
+      if [ -z "${tag}" ]; then
+        continue
+      fi
+      keep_id="$(docker images --filter=reference="${repo}:${tag}" --format '{{.ID}}' 2>/dev/null | head -n1 || true)"
+      if [ -n "${keep_id}" ]; then
+        keep_ids+=("${keep_id}")
+      fi
+    done
+    docker images "${repo}" --format '{{.Repository}}:{{.Tag}} {{.ID}}' 2>/dev/null | while read -r ref img_id; do
+      if [ "${ref}" = "<none>:<none>" ]; then
+        continue
+      fi
+      keep=0
+      for kid in "${keep_ids[@]+"${keep_ids[@]}"}"; do
+        if [ "${kid}" = "${img_id}" ]; then
+          keep=1
+        fi
+      done
+      if [ "${keep}" = "1" ]; then
+        continue
+      fi
+      log "imagem antiga removida: ${ref}"
+      docker rmi "${ref}" >/dev/null 2>&1 || true
+    done
+  done
+  docker image prune -f >/dev/null 2>&1 || log "AVISO: docker image prune falhou (sem impacto no deploy)"
+}
+
 rollback() {
   log "ROLLBACK: voltando para ${PREV_REF}"
   git checkout --detach "${PREV_COMMIT}" 2>/dev/null || git checkout --detach "origin/main"
@@ -292,6 +342,8 @@ log "verificando migrações pendentes (deploy automático no entrypoint)..."
 if compose ps --format '{{.Service}}\t{{.Status}}' | grep -q "Restarting"; then
   log "AVISO: há serviço em estado Restarting — verificar docker compose -f ${COMPOSE_FILES} ps"
 fi
+
+cleanup_old_images
 
 log "deploy concluído com sucesso: ${TARGET_SHORT} (anterior: ${PREV_REF})"
 ghcr_logout
