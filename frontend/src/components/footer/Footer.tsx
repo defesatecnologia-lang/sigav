@@ -52,7 +52,15 @@ const Footer = () => {
   );
 
   return (
-    <MFooter component="footer" h="auto" py={6} px="xl" style={{ zIndex: 100 }}>
+    <MFooter
+      component="footer"
+      h="auto"
+      py={6}
+      px="xl"
+      // flexShrink: 0 — na home o layout tem altura fixa (100dvh, _app.tsx);
+      // sem travar, o rodapé poderia ser comprimido pela cadeia flex.
+      style={{ zIndex: 100, flexShrink: 0 }}
+    >
       {!config.get("legal.enabled") && (
         <>
           {systemId("center")}
