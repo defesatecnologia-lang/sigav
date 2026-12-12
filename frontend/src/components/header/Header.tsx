@@ -321,7 +321,9 @@ const Header = () => {
           </Paper>
         )}
       </Transition>
-      {!opened && <Box mb={40} />}
+      {/* Respiro padrão abaixo da navbar — suprimido na home, onde a imagem
+          institucional fica colada no cabeçalho (ver pages/index.tsx). */}
+      {!opened && router.pathname !== "/" && <Box mb={40} />}
     </>
   );
 };

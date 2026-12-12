@@ -15,18 +15,29 @@ export default function Home() {
       <VisuallyHidden component="h1">
         {config.get("general.appName")}
       </VisuallyHidden>
-      {/* Imagem institucional centralizada: em vez de ocupar a tela inteira
-          (full-bleed com corte), ela é reduzida para caber na área útil e
-          centralizada, sempre inteira (object-fit: contain, sem cortes).
-          O Container do layout já aplica as margens laterais automáticas
-          (max-width + margin-inline: auto), sobrando espaço nas laterais. */}
+      {/* Imagem institucional colada no cabeçalho e no rodapé, com ~210px de
+          respiro lateral, ampliada proporcionalmente até preencher a altura
+          disponível — sem esticar nem cortar (object-fit: contain: a caixa
+          ocupa a área útil inteira, mas a pintura preserva a proporção
+          1120×887 da imagem). Em telas largas a altura entre cabeçalho e
+          rodapé é quem limita: a imagem encosta em cima/embaixo e as
+          margens laterais ficam acima dos 210px; em telas altas/estreitas,
+          a largura limita e as margens ficam exatamente no teto abaixo.
+          O layout dá à home um Container fluido (ver _app.tsx) para a
+          imagem não ficar presa ao max-width padrão de 960px. */}
       <Box
         style={{
           display: "flex",
-          alignItems: "center",
-          justifyContent: "center",
+          alignItems: "stretch",
           flexGrow: 1,
-          paddingBlock: "var(--mantine-spacing-xl)",
+          minHeight: 0,
+          // Respiro lateral: até 210px de cada lado no desktop, escalando
+          // para baixo em telas menores (11vw ≈ 211px numa tela de 1920px).
+          paddingInline: "clamp(16px, 11vw, 210px)",
+          // Poucos px até a navbar (o Header suprime o respiro padrão de
+          // 40px na home) e até o rodapé, logo abaixo do Container.
+          paddingTop: 8,
+          paddingBottom: 8,
         }}
       >
         <img
@@ -34,16 +45,12 @@ export default function Home() {
           alt={config.get("general.appName")}
           style={{
             display: "block",
-            width: "auto",
-            height: "auto",
-            // Nunca maior que o espaço disponível: na largura, o container do
-            // layout; na altura, um limite relativo à viewport para não
-            // estourar entre o cabeçalho e o rodapé.
-            maxWidth: "100%",
-            maxHeight: "min(72vh, 760px)",
+            width: "100%",
+            height: "100%",
+            minWidth: 0,
+            minHeight: 0,
             objectFit: "contain",
             objectPosition: "center",
-            borderRadius: "var(--mantine-radius-lg)",
           }}
         />
       </Box>
