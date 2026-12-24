@@ -522,6 +522,8 @@ jobs:
           file: Dockerfile
           target: frontend-runner
           push: true
+          build-args: |
+            APP_VERSION=${{ github.event.release.tag_name }}
           tags: |
             ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}-frontend:${{ env.RELEASE_TAG }}
             ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}-frontend:latest
