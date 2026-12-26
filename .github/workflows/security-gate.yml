@@ -126,7 +126,7 @@ jobs:
       # osv-scanner exits 1 on ANY vulnerability (incl. LOW/MEDIUM); the
       # explicit HIGH/CRITICAL gate below decides whether the job fails.
       - name: Run OSV Scanner (all)
-        uses: google/osv-scanner-action/osv-scanner-action@32d3cd482bdadfb38b186c0ad1b031902d55d932 # v2.7.1
+        uses: google/osv-scanner-action/osv-scanner-action@b063649de1d90608953d3544d68935524358a428 # v2.8.1
         continue-on-error: true
         with:
           scan-args: |-
