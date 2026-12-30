@@ -29,6 +29,7 @@ export class FileService {
       id?: string;
       name: string;
       description?: string;
+      sourceSha256?: string;
     },
     shareId: string,
   ): Promise<{ id: string; name: string; description?: string }> {

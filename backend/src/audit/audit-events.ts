@@ -39,6 +39,15 @@ export const AuditEvent = {
   // eliminação/anonimização de dados do titular (/api/privacy/dsr)
   DSR_EXPORT_REQUESTED: "DSR_EXPORT_REQUESTED",
   DSR_ELIMINATION_REQUESTED: "DSR_ELIMINATION_REQUESTED",
+
+  // Certificado de autenticidade v1.1 (§5.3/§9): emissão, validação interna,
+  // revogação, falha de geração e divergência de hash (espelho no AuditLog;
+  // a trilha completa fica no EvidenceCustodyEvent).
+  CERTIFICATE_ISSUED: "CERTIFICATE_ISSUED",
+  CERTIFICATE_VALIDATED: "CERTIFICATE_VALIDATED",
+  CERTIFICATE_REVOKED: "CERTIFICATE_REVOKED",
+  CERTIFICATE_GENERATION_FAILED: "CERTIFICATE_GENERATION_FAILED",
+  HASH_DIVERGENCE_DETECTED: "HASH_DIVERGENCE_DETECTED",
 } as const;
 
 export type AuditEventType = (typeof AuditEvent)[keyof typeof AuditEvent];

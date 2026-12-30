@@ -8,6 +8,8 @@ export type FileRecord = {
   shareId?: string;
   createdAt?: Date | string;
   mimeType?: string | false;
+  /** Hash SHA-256 declarado na origem (certificado v1.1 §5.2), por arquivo. */
+  sourceSha256?: string | null;
 };
 
 export type FileMetaData = {
@@ -23,6 +25,8 @@ export type FileMetaData = {
 export type FileUpload = FileRecord & {
   uploadingProgress: number;
   description?: string;
+  /** Hash SHA-256 declarado na origem deste arquivo (opcional, §5.2) */
+  sourceSha256?: string;
   /** Original DOM File/Blob for chunked upload */
   file?: globalThis.File;
   /** Pasta de origem do arquivo (File System Access API), quando disponível */

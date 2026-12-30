@@ -11,8 +11,9 @@ import {
 } from "class-validator";
 import { i18nValidationMessage } from "nestjs-i18n";
 import { ShareSecurityDTO } from "./shareSecurity.dto";
+import { ShareOriginDTO } from "./share-origin.dto";
 
-export class CreateShareDTO {
+export class CreateShareDTO extends ShareOriginDTO {
   @IsString()
   @Matches("^[a-zA-Z0-9_-]*$", undefined, {
     message: i18nValidationMessage("validation.idPattern"),

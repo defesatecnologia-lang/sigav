@@ -255,6 +255,7 @@ const uploadFile = async (
     id?: string;
     name: string;
     description?: string;
+    sourceSha256?: string;
   },
   chunkIndex: number,
   totalChunks: number,
@@ -271,6 +272,7 @@ const uploadFile = async (
         id: file.id,
         name: file.name,
         description: file.description,
+        sourceSha256: file.sourceSha256,
         chunkIndex,
         totalChunks,
       },

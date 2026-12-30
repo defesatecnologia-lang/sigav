@@ -66,6 +66,9 @@ export default async function proxy(request: NextRequest) {
       "/error",
       "/imprint",
       "/privacy",
+      // Consulta pública de autenticidade (certificado v1.1 §9): sem sessão,
+      // destino do QR Code do PDF. A resposta só tem a lista branca da API.
+      "/validar-certificado/*",
     ]),
     admin: new Routes(["/admin*"]),
     account: new Routes(["/account*"]),

@@ -15,6 +15,7 @@ interface ShareLike {
   downloads?: unknown;
   removedReason?: unknown;
   storageProvider?: unknown;
+  [key: string]: unknown;
   files?: File[];
   creator?: User | null;
   security?: ShareSecurity | null;
@@ -43,6 +44,26 @@ const SHARE_WHITELIST = [
   "downloads",
   "removedReason",
   "storageProvider",
+  // Origem da evidência (v1.1): presente no mapper, mas exposta apenas nos
+  // DTOs do dono/admin (MyShareDTO) — o ShareDTO público não a declara.
+  "sourceServerName",
+  "sourceServerAddress",
+  "sourceServerSerialNumber",
+  "sourceServerVersion",
+  "cameraId",
+  "cameraName",
+  "cameraLocation",
+  "cameraChannel",
+  "recorderType",
+  "recorderManufacturer",
+  "recorderModel",
+  "recorderVersion",
+  "recorderSerialNumber",
+  "recorderAddress",
+  "recorderChannel",
+  "extractionOperatorName",
+  "extractionAt",
+  "extractionTool",
 ] as const;
 
 @Injectable()

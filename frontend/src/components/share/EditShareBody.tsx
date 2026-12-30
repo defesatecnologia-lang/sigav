@@ -1,4 +1,6 @@
 import {
+  Accordion,
+  Alert,
   Button,
   Checkbox,
   Divider,
@@ -18,6 +20,15 @@ import { MyShare, UpdateShare } from "../../types/share.type";
 import { Timespan } from "../../types/timespan.type";
 import toast from "../../utils/toast.util";
 import { useState } from "react";
+import { FormattedMessage } from "react-intl";
+import ShareOriginFields from "../upload/modals/sections/ShareOriginFields";
+import {
+  emptyOriginFormValues,
+  originFormValuesFromShare,
+  originPayloadFromForm,
+  validateOriginForm,
+  type ShareOriginFormValues,
+} from "../upload/modals/sections/shareOriginForm";
 
 const formatDateTimeLocal = (date: Date): string => {
   return dayjs(date).format("YYYY-MM-DDTHH:mm");
@@ -41,6 +52,27 @@ const EditShareBody = ({
     passwordProtected: false,
     maxViews: undefined,
     maxDownloads: undefined,
+  };
+
+  // Origem da evidência (§7): editável só antes da conclusão; após concluir
+  // o backend rejeita qualquer alteração (v1: corrigir = novo compartilhamento).
+  const isShareCompleted = share.uploadLocked ?? false;
+  const [originValues, setOriginValues] = useState<ShareOriginFormValues>(() =>
+    originFormValuesFromShare(share),
+  );
+  const [originErrors, setOriginErrors] = useState<Partial<Record<string, string>>>({});
+  const [originTouched, setOriginTouched] = useState(false);
+
+  const setOriginField = (field: string, value: string | null) => {
+    setOriginValues((prev) => ({ ...prev, [field]: value ?? "" }));
+    if (originTouched) {
+      setOriginErrors(
+        validateOriginForm(
+          { ...originValues, [field]: value ?? "" },
+          (key) => t(key),
+        ),
+      );
+    }
   };
 
   const validationSchema = yup.object().shape({
@@ -129,7 +161,16 @@ const EditShareBody = ({
         maxViews: values.maxViews ?? undefined,
         maxDownloads: values.maxDownloads ?? undefined,
       },
+      // Só envia origem quando o share ainda não concluiu.
+      ...(isShareCompleted ? {} : originPayloadFromForm(originValues)),
     };
+
+    if (!isShareCompleted) {
+      const originValidation = validateOriginForm(originValues, (key) => t(key));
+      setOriginTouched(true);
+      setOriginErrors(originValidation);
+      if (Object.keys(originValidation).length > 0) return;
+    }
 
     setIsSubmitting(true);
     try {
@@ -212,6 +253,26 @@ const EditShareBody = ({
           label={t("upload.modal.accordion.security.max-downloads.label")}
           {...form.getInputProps("maxDownloads")}
         />
+        {!isShareCompleted ? (
+          <Accordion multiple>
+            <Accordion.Item value="origin" style={{ borderBottom: "none" }}>
+              <Accordion.Control>
+                <FormattedMessage id="upload.modal.accordion.origin.title" />
+              </Accordion.Control>
+              <Accordion.Panel>
+                <ShareOriginFields
+                  values={originValues}
+                  onChange={setOriginField}
+                  errors={originErrors}
+                />
+              </Accordion.Panel>
+            </Accordion.Item>
+          </Accordion>
+        ) : (
+          <Alert color="gray" title={t("share.edit.origin.locked.title")}>
+            <FormattedMessage id="share.edit.origin.locked.description" />
+          </Alert>
+        )}
         <Group justify="flex-end">
           <Button variant="default" onClick={onCancel}>
             {t("common.button.cancel")}

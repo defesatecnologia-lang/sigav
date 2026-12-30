@@ -32,6 +32,13 @@ services:
       - BACKEND_PORT=8080
       - DATABASE_URL=file:/opt/app/data/controle-videos.db
       - DATA_DIRECTORY=/opt/app/data
+      # Chave HMAC dos certificados de autenticidade — passar via .env/secret.
+      # Sem CERTIFICATE_HMAC_SECRET o share conclui SEM certificado (nunca há
+      # chave padrão). Rotação: CERTIFICATE_HMAC_KEY_VERSION + SECRET_V{n}.
+      - CERTIFICATE_HMAC_SECRET=${CERTIFICATE_HMAC_SECRET:-}
+      - CERTIFICATE_HMAC_KEY_VERSION=${CERTIFICATE_HMAC_KEY_VERSION:-1}
+      - CERTIFICATE_HMAC_SECRET_V1=${CERTIFICATE_HMAC_SECRET_V1:-}
+      - CERTIFICATE_HMAC_SECRET_V2=${CERTIFICATE_HMAC_SECRET_V2:-}
       # CORS origin must be set explicitly for production (MED-02). Defaults
       # to https://<DOMAIN>; override with CORS_ORIGIN=http://<ip> for IP access.
       - CORS_ORIGIN=${CORS_ORIGIN:-https://${DOMAIN}}

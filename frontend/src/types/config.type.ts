@@ -73,6 +73,8 @@ export type ConfigTypeMap = {
   "legal.imprintUrl": string;
   "legal.privacyPolicyText": string;
   "legal.privacyPolicyUrl": string;
+  "certificate.organization": string;
+  "certificate.organizationEmail": string;
 };
 
 export type ConfigKeys = keyof ConfigTypeMap;

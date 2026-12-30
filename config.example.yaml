@@ -139,6 +139,11 @@ smtp:
   username: ""
   #Password of the SMTP server
   password: ""
+certificate:
+  #Organization shown on authenticity certificates (header fits one line)
+  organization: Secretaria de Defesa Social
+  #Institutional e-mail shown on authenticity certificates
+  organizationEmail: defesa.social@londrina.pr.gov.br
 legal:
   #Whether to show a link to imprint and privacy policy in the footer.
   enabled: "false"
