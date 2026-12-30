@@ -142,6 +142,11 @@ services:
     build:
       context: ./reverse-proxy
       dockerfile: Dockerfile
+      args:
+        # Nesta máquina proxy.golang.org falha via TLS de forma
+        # intermitente; defina CADDY_GOPROXY=https://goproxy.io,direct
+        # no ambiente para usar o espelho (GOSUMDB continua ligado).
+        - CADDY_GOPROXY=${CADDY_GOPROXY:-https://proxy.golang.org,direct}
     restart: unless-stopped
     networks:
       - local-network
