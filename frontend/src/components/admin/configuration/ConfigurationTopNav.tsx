@@ -10,6 +10,7 @@ import {
 
 import {
   TbAt,
+  TbCertificate,
   TbMail,
   TbPalette,
   TbScale,
@@ -32,6 +33,7 @@ export const categories = [
   { name: "smtp", icon: <TbAt /> },
   { name: "legal", icon: <TbScale /> },
   { name: "cache", icon: <TbServerBolt /> },
+  { name: "certificate", icon: <TbCertificate /> },
 ];
 
 const ConfigurationTopNav = ({

@@ -12,5 +12,9 @@
   "wrongPassword": "Senha incorreta",
   "tokenRequired": "Token de compartilhamento obrigatório",
   "maxViewsExceeded": "Número máximo de visualizações excedido",
-  "maxDownloadsExceeded": "Número máximo de downloads excedido"
+  "maxDownloadsExceeded": "Número máximo de downloads excedido",
+  "originIncomplete": "Dados da origem da evidência incompletos. Campos obrigatórios faltando",
+  "originLocked": "Os dados de origem não podem ser alterados após a conclusão do compartilhamento",
+  "certificateGenerationFailed": "Falha ao gerar certificado",
+  "hashDivergence": "Divergência entre o hash declarado na origem e o hash recebido"
 }

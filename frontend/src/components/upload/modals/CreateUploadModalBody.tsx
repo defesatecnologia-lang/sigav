@@ -25,8 +25,17 @@ import { Timespan } from "../../../types/timespan.type";
 import type { CreateUploadFormValues } from "./CreateUploadForm";
 import ExpirationFields from "./sections/ExpirationFields";
 import FileDescriptionFields from "./sections/FileDescriptionFields";
+import FileSourceHashFields from "./sections/FileSourceHashFields";
 import RecipientsField from "./sections/RecipientsField";
 import SecurityFields from "./sections/SecurityFields";
+import ShareOriginFields from "./sections/ShareOriginFields";
+import {
+  emptyOriginFormValues,
+  originPayloadFromForm,
+  validateOriginForm,
+  type ShareOriginFormValues,
+} from "./sections/shareOriginForm";
+import { SHA256_HEX_REGEX } from "../../../utils/shareOrigin.util";
 
 export type CreateUploadModalOptions = {
   isUserSignedIn: boolean;
@@ -59,6 +68,24 @@ const CreateUploadModalBody = ({
 
   const [showNotSignedInAlert, setShowNotSignedInAlert] = useState(true);
   const [fileDescriptions, setFileDescriptions] = useState<Record<number, string>>({});
+  const [sourceSha256s, setSourceSha256s] = useState<Record<number, string>>({});
+  const [originValues, setOriginValues] = useState<ShareOriginFormValues>(
+    emptyOriginFormValues(),
+  );
+  const [originErrors, setOriginErrors] = useState<Partial<Record<string, string>>>({});
+  const [originTouched, setOriginTouched] = useState(false);
+
+  const setOriginField = (field: string, value: string | null) => {
+    setOriginValues((prev) => ({ ...prev, [field]: value ?? "" }));
+    if (originTouched) {
+      setOriginErrors(
+        validateOriginForm(
+          { ...originValues, [field]: value ?? "" },
+          (key) => t(key),
+        ),
+      );
+    }
+  };
 
   const validationSchema = yup.object().shape({
     link: yup
@@ -194,6 +221,18 @@ const CreateUploadModalBody = ({
       return;
     }
 
+    // Matriz de obrigatoriedade da origem (§6.2) validada no cliente antes
+    // de qualquer upload — o backend reconfirma na criação/conclusão.
+    const originValidation = validateOriginForm(originValues, (key) => t(key));
+    setOriginTouched(true);
+    setOriginErrors(originValidation);
+    if (Object.keys(originValidation).length > 0) return;
+
+    const invalidHashIndex = Object.entries(sourceSha256s).findIndex(
+      ([, value]) => value !== "" && !SHA256_HEX_REGEX.test(value),
+    );
+    if (invalidHashIndex !== -1) return;
+
     uploadCallback(
       {
         id: values.link,
@@ -206,10 +245,12 @@ const CreateUploadModalBody = ({
           maxViews: values.maxViews || undefined,
           maxDownloads: values.maxDownloads || undefined,
         },
+        ...originPayloadFromForm(originValues),
       },
       files.map((file, index) => ({
         ...file,
         description: fileDescriptions[index] || undefined,
+        sourceSha256: sourceSha256s[index] || undefined,
       })),
     );
   });
@@ -296,6 +337,37 @@ const CreateUploadModalBody = ({
                     fileDescriptions={fileDescriptions}
                     onFileDescriptionChange={(index, value) => {
                       setFileDescriptions((prev) => ({
+                        ...prev,
+                        [index]: value,
+                      }));
+                    }}
+                  />
+                </Accordion.Panel>
+              </Accordion.Item>
+            )}
+            <Accordion.Item value="origin" style={{ borderBottom: "none" }}>
+              <Accordion.Control>
+                <FormattedMessage id="upload.modal.accordion.origin.title" />
+              </Accordion.Control>
+              <Accordion.Panel>
+                <ShareOriginFields
+                  values={originValues}
+                  onChange={setOriginField}
+                  errors={originErrors}
+                />
+              </Accordion.Panel>
+            </Accordion.Item>
+            {files.length > 0 && (
+              <Accordion.Item value="file-hashes" style={{ borderBottom: "none" }}>
+                <Accordion.Control>
+                  <FormattedMessage id="upload.modal.accordion.file-hashes.title" />
+                </Accordion.Control>
+                <Accordion.Panel>
+                  <FileSourceHashFields
+                    files={files}
+                    sourceSha256s={sourceSha256s}
+                    onSourceSha256Change={(index, value) => {
+                      setSourceSha256s((prev) => ({
                         ...prev,
                         [index]: value,
                       }));

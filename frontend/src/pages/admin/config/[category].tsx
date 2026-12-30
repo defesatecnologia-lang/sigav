@@ -39,6 +39,7 @@ const categories = [
   "SMTP",
   "Legal",
   "Cache",
+  "Certificate",
 ];
 
 export default function ConfigPage() {

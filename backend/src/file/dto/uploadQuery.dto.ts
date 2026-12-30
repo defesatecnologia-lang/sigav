@@ -47,4 +47,12 @@ export class UploadQueryDTO {
   @IsString()
   @MaxLength(512)
   description?: string;
+
+  // Hash SHA-256 declarado na origem, por arquivo (certificado v1.1, §5.2).
+  @IsOptional()
+  @IsString()
+  @Matches(/^[a-fA-F0-9]{64}$/, {
+    message: i18nValidationMessage("validation.sha256Pattern"),
+  })
+  sourceSha256?: string;
 }

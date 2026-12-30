@@ -124,6 +124,7 @@ const EditableUpload = ({
                   id: fileId,
                   name: getNormalizedFileName(file),
                   description: file.description,
+                  sourceSha256: file.sourceSha256,
                 },
                 chunkIndex,
                 chunks,

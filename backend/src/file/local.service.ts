@@ -38,7 +38,12 @@ export class LocalFileService {
   async create(
     data: string,
     chunk: { index: number; total: number },
-    file: { id?: string; name: string; description?: string },
+    file: {
+      id?: string;
+      name: string;
+      description?: string;
+      sourceSha256?: string;
+    },
     shareId: string,
   ): Promise<{ id: string; name: string; description?: string }> {
     if (!file.id) {
@@ -207,6 +212,9 @@ export class LocalFileService {
           name: file.name,
           size: fileSize,
           description: file.description || null,
+          sourceSha256: file.sourceSha256
+            ? file.sourceSha256.toLowerCase()
+            : null,
           share: { connect: { id: shareId } },
         },
       });

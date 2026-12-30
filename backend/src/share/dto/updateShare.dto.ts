@@ -8,6 +8,7 @@ import {
   MaxLength,
   ValidateNested,
 } from "class-validator";
+import { ShareOriginDTO } from "./share-origin.dto";
 
 export class UpdateShareSecurityDTO {
   @IsString()
@@ -28,7 +29,7 @@ export class UpdateShareSecurityDTO {
   maxDownloads?: number | null;
 }
 
-export class UpdateShareDTO {
+export class UpdateShareDTO extends ShareOriginDTO {
   @Length(3, 30)
   @IsOptional()
   name?: string | null;

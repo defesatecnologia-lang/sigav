@@ -20,6 +20,8 @@ import { LocalFileService } from "../file/local.service";
 import { DownloadLogService } from "../download-log/download-log.service";
 import { EmailService } from "../email/email.service";
 import { CertificateService } from "../certificate/certificate.service";
+import { CertificateSigningService } from "../certificate/certificate-signing.service";
+import { EvidenceCustodyService } from "../certificate/evidence-custody.service";
 import { MetricsService } from "../metrics/metrics.service";
 import { I18nService } from "nestjs-i18n";
 import { createZipStream } from "../common/zip";
@@ -130,6 +132,25 @@ describe("ShareMapper", () => {
         "updatedAt",
         "uploadLocked",
         "views",
+        // Origem da evidência (v1.1) — exposta apenas via MyShareDTO.
+        "sourceServerName",
+        "sourceServerAddress",
+        "sourceServerSerialNumber",
+        "sourceServerVersion",
+        "cameraId",
+        "cameraName",
+        "cameraLocation",
+        "cameraChannel",
+        "recorderType",
+        "recorderManufacturer",
+        "recorderModel",
+        "recorderVersion",
+        "recorderSerialNumber",
+        "recorderAddress",
+        "recorderChannel",
+        "extractionOperatorName",
+        "extractionAt",
+        "extractionTool",
       ].sort(),
     );
   });
@@ -323,7 +344,8 @@ describe("ShareService", () => {
         delete: jest.Mock;
       };
       shareSecurity: { delete: jest.Mock; upsert: jest.Mock };
-      file: { count: jest.Mock };
+      file: { count: jest.Mock; update: jest.Mock };
+      certificateRecord: { create: jest.Mock };
     };
     fileService: { deleteAllFiles: jest.Mock };
     emailService: { sendMailToShareRecipients: jest.Mock };
@@ -349,7 +371,11 @@ describe("ShareService", () => {
     certificateService: {
       generateCertificate: jest.Mock;
       embedCertificateInVideo: jest.Mock;
+      collectTechnicalMetadata: jest.Mock;
+      sha256OfShareFile: jest.Mock;
     };
+    custodyService: { append: jest.Mock; listForFile: jest.Mock };
+    signingService: { buildCanonicalPayload: jest.Mock; sign: jest.Mock };
     metrics: { incSharesCreated: jest.Mock };
     service: ShareService;
   };
@@ -368,7 +394,10 @@ describe("ShareService", () => {
           delete: jest.fn(),
         },
         shareSecurity: { delete: jest.fn(), upsert: jest.fn() },
-        file: { count: jest.fn() },
+        file: { count: jest.fn(), update: jest.fn().mockResolvedValue({}) },
+        certificateRecord: {
+          create: jest.fn().mockResolvedValue({}),
+        },
       },
       fileService: { deleteAllFiles: jest.fn() },
       emailService: { sendMailToShareRecipients: jest.fn() },
@@ -399,7 +428,22 @@ describe("ShareService", () => {
           hash: "abc123",
         }),
         embedCertificateInVideo: jest.fn().mockResolvedValue(undefined),
+        collectTechnicalMetadata: jest.fn().mockResolvedValue({
+          status: "NAO_APLICAVEL",
+          metadata: {},
+        }),
         sha256OfShareFile: jest.fn().mockResolvedValue("sha-abc"),
+      },
+      custodyService: {
+        append: jest.fn().mockResolvedValue({}),
+        listForFile: jest.fn().mockResolvedValue([]),
+      },
+      signingService: {
+        buildCanonicalPayload: jest.fn().mockReturnValue("{}"),
+        sign: jest.fn().mockReturnValue({
+          signature: "sig-abc",
+          keyVersion: "1",
+        }),
       },
       metrics: { incSharesCreated: jest.fn() },
     } as unknown as Mocks;
@@ -417,6 +461,8 @@ describe("ShareService", () => {
       mocks.tokenService as unknown as ShareTokenService,
       mocks.config as unknown as ConfigService,
       mocks.certificateService as unknown as CertificateService,
+      mocks.custodyService as unknown as EvidenceCustodyService,
+      mocks.signingService as unknown as CertificateSigningService,
       mocks.metrics as unknown as MetricsService,
     );
 
@@ -976,6 +1022,94 @@ describe("ShareService", () => {
 
       expect(result).toBe(true);
       expect(tokenService.verifyShareToken).toHaveBeenCalled();
+    });
+  });
+
+  describe("origem da evidência (v1.1 §6.2)", () => {
+    const dvrSemVersao = {
+      sourceServerName: "SISema-01",
+      cameraName: "CAM 03",
+      cameraLocation: "Estacionamento",
+      recorderType: "DVR",
+      recorderSerialNumber: "SN-123",
+      recorderAddress: "10.0.0.9",
+      extractionOperatorName: "Operador",
+      extractionAt: "2026-01-01T10:00:00.000Z",
+      // recorderVersion ausente -> obrigatório
+    };
+
+    it("complete rejeita origem DVR sem recorderVersion", async () => {
+      const { service, prisma } = makeService();
+      prisma.share.findUnique.mockResolvedValue(
+        makeShare({
+          uploadLocked: false,
+          files: [{ id: "f1", name: "a.mp4", size: 1n, createdAt: new Date() }],
+          ...dvrSemVersao,
+          extractionAt: new Date(dvrSemVersao.extractionAt),
+        }),
+      );
+      await expect(service.complete("s1")).rejects.toBeInstanceOf(
+        BadRequestException,
+      );
+    });
+
+    it("create rejeita origem parcial sem sourceServerName", async () => {
+      const { service, validationService } = makeService();
+      validationService.validateShareIdAvailable.mockResolvedValue({
+        isAvailable: true,
+      });
+      await expect(
+        service.create(
+          {
+            id: "share-1",
+            expiration: "never",
+            recipients: [],
+            cameraName: "CAM 01",
+          } as never,
+        ),
+      ).rejects.toBeInstanceOf(BadRequestException);
+    });
+
+    it("update rejeita qualquer campo de origem após a conclusão", async () => {
+      const { service, prisma } = makeService();
+      prisma.share.findUnique.mockResolvedValue(
+        makeShare({ uploadLocked: true }),
+      );
+      await expect(
+        service.update(
+          "s1",
+          { cameraName: "Outra câmera" } as never,
+          { id: "u1", isAdmin: false } as User,
+        ),
+      ).rejects.toBeInstanceOf(BadRequestException);
+      expect(prisma.share.update).not.toHaveBeenCalled();
+    });
+
+    it("update pré-conclusão aplica a origem normalizada (CAMERA ignora recorder*)", async () => {
+      const { service, prisma } = makeService();
+      prisma.share.findUnique
+        .mockResolvedValueOnce(makeShare({ uploadLocked: false }))
+        .mockResolvedValueOnce(makeShare({ uploadLocked: false }));
+      prisma.share.update.mockResolvedValue(makeShare());
+      await service.update(
+        "s1",
+        {
+          sourceServerName: "SISema-01",
+          cameraName: "CAM 01",
+          cameraLocation: "Hall",
+          recorderType: "CÂMERA",
+          recorderSerialNumber: "IGNORAR",
+          recorderVersion: "IGNORAR",
+          extractionOperatorName: "Operador",
+          extractionAt: "2026-01-01T10:00:00.000Z",
+        } as never,
+        { id: "u1", isAdmin: false } as User,
+      );
+      const data = prisma.share.update.mock.calls[0][0].data;
+      expect(data.recorderType).toBe("CAMERA");
+      expect(data.recorderSerialNumber).toBeNull();
+      expect(data.recorderVersion).toBeNull();
+      expect(data.extractionAt).toBeInstanceOf(Date);
     });
   });
 

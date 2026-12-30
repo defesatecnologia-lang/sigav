@@ -39,7 +39,26 @@ import {
   CertificateFileInfo,
   CertificateShareInfo,
   CertificateSystemInfo,
+  DEFAULT_ORGANIZATION,
+  DEFAULT_ORGANIZATION_EMAIL,
 } from "../certificate/certificate.service";
+import {
+  CERTIFICATE_PAYLOAD_VERSION,
+  CERTIFICATE_VERSION,
+  CertificateSigningService,
+} from "../certificate/certificate-signing.service";
+import {
+  CustodyEventType,
+  EvidenceCustodyService,
+} from "../certificate/evidence-custody.service";
+import {
+  getShareOriginMissingFields,
+  hasOriginKeys,
+  normalizeShareOriginData,
+  shareOriginSnapshot,
+  SHARE_ORIGIN_FIELDS,
+  type ShareOriginData,
+} from "./domain/share-origin.validation";
 
 @Injectable()
 export class ShareService {
@@ -58,11 +77,32 @@ export class ShareService {
     private tokenService: ShareTokenService,
     private config: ConfigService,
     private certificateService: CertificateService,
+    private custodyService: EvidenceCustodyService,
+    private signingService: CertificateSigningService,
     @Optional() private metrics?: MetricsService,
     @Optional() private readonly auditService?: AuditService,
   ) {}
 
+  /** Matriz de obrigatoriedade da origem (§6.2): lança com os campos faltando. */
+  private assertValidOrigin(data: ShareOriginData): void {
+    const missing = getShareOriginMissingFields(data);
+    if (missing.length > 0) {
+      throw new BadRequestException(
+        `${this.i18n.t("share.originIncomplete")}: ${missing.join(", ")}`,
+      );
+    }
+  }
+
+  private originFromShare(share: Share): ShareOriginData {
+    const origin: Record<string, unknown> = {};
+    for (const field of SHARE_ORIGIN_FIELDS) {
+      origin[field] = (share as unknown as Record<string, unknown>)[field] ?? null;
+    }
+    return origin as ShareOriginData;
+  }
+
   async create(share: CreateShareDTO, user?: User) {
+    this.assertValidOrigin(share);
     if (share.size) {
       await this.storageService.ensureSpaceAvailable(share.size);
     }
@@ -113,6 +153,7 @@ export class ShareService {
     const shareTuple = await this.prisma.share.create({
       data: {
         ...shareData,
+        ...normalizeShareOriginData(share),
         expiration: expirationDate,
         creator: { connect: user ? { id: user.id } : undefined },
         security: share.security
@@ -165,6 +206,10 @@ export class ShareService {
       throw new BadRequestException(
         this.i18n.t("share.completionRequiresFile"),
       );
+
+    // Defesa em profundidade (§6.2): a matriz vale na criação/edição e é
+    // reconferida sobre os dados persistidos antes de concluir.
+    this.assertValidOrigin(this.originFromShare(share));
 
     // Gera os certificados (PDF com hash SHA-256) e assina os vídeos antes do
     // zip, para que o archive.zip já contenha os artefatos gerados. Falhas
@@ -254,8 +299,12 @@ export class ShareService {
   }
 
   /**
-   * Gera certificados PDF (com hash SHA-256) para todos os arquivos do share.
-   * Chamado no complete(); falhas são logadas e não bloqueiam a conclusão.
+   * Gera certificados PDF (v1.1) para todos os arquivos do share.
+   * Chamado no complete(); falhas por arquivo são logadas/auditadas e NÃO
+   * bloqueiam a conclusão (§2.1). Ordem por arquivo (§3): FFprobe e hash
+   * recebido sobre o arquivo como recebido -> comparação com o declarado ->
+   * custódia (extração declarada/upload) -> embed -> hash final -> HMAC ->
+   * PDF -> CertificateRecord -> evento CERTIFICADO_GERADO.
    */
   private async generateCertificates(shareId: string): Promise<void> {
     const share = await this.prisma.share.findUnique({
@@ -269,10 +318,36 @@ export class ShareService {
       id: share.id,
       createdAt: share.createdAt,
       ownerName: share.creator?.username ?? undefined,
-      ownerEmail: share.creator?.email ?? undefined,
+      // Sem e-mail pessoal no certificado/embed (§8): contato é o institucional.
+      ownerEmail: undefined,
     };
 
     const systemInfo = this.getSystemInfo();
+    const origin = this.originFromShare(share);
+    const originSnapshot = shareOriginSnapshot(origin);
+    const creatorId = share.creatorId ?? null;
+    const creatorName = share.creator?.username ?? null;
+
+    let organization = DEFAULT_ORGANIZATION;
+    let organizationEmail = DEFAULT_ORGANIZATION_EMAIL;
+    try {
+      const configuredOrg = this.config.getString("certificate.organization");
+      if (configuredOrg?.trim()) organization = configuredOrg.trim();
+    } catch {
+      // Config ainda não semeada: padrões v1.1.
+    }
+    try {
+      const configuredEmail = this.config.getString("certificate.organizationEmail");
+      if (configuredEmail?.trim()) organizationEmail = configuredEmail.trim();
+    } catch {
+      // idem
+    }
+    let appUrl = "";
+    try {
+      appUrl = (this.config.getString("general.appUrl") ?? "").replace(/\/+$/, "");
+    } catch {
+      // general.appUrl ausente: validação segue sem URL absoluta (QR relativo).
+    }
 
     for (const file of share.files) {
       // Skip artefatos já gerados (certificados PDF e vídeos assinados)
@@ -283,43 +358,240 @@ export class ShareService {
         continue;
       }
 
-      const certFile: CertificateFileInfo = {
-        fileName: file.name,
-        sizeBytes: file.size,
-        mimeType:
-          mime.contentType(file.name.split(".").pop() ?? "") ||
-          "application/octet-stream",
-        extension: file.name.split(".").pop() ?? "",
-        description: file.description ?? null,
-      };
+      try {
+        const fileRecord = file as unknown as {
+          sourceSha256?: string | null;
+          createdAt?: Date;
+        };
+        const certificateId = crypto.randomUUID();
 
-      // Assina o vídeo in-place: embute os metadados (hash/código/origem) no
-      // próprio arquivo, substituindo o original. Retorna os hashes original
-      // (pré-embutido) e final (compartilhado), além do tamanho final.
-      const embedResult = await this.certificateService.embedCertificateInVideo(
-        share.id,
-        file.id,
-        file.name,
-        shareInfo,
-      );
+        // 1) Coleta pré-embed: hash recebido + FFprobe (§4.4/§5.2).
+        const receivedHash = await this.certificateService.sha256OfShareFile(
+          share.id,
+          file.id,
+        );
+        const sourceSha256 = fileRecord.sourceSha256
+          ? fileRecord.sourceSha256.toLowerCase()
+          : null;
+        const hashComparisonStatus = !sourceSha256
+          ? "NAO_INFORMADO"
+          : sourceSha256 === receivedHash.toLowerCase()
+            ? "CONFIRMADO"
+            : "DIVERGENTE";
+        const hashVerifiedAt = new Date();
+        const technical = await this.certificateService.collectTechnicalMetadata(
+          share.id,
+          file.id,
+          file.name,
+        );
 
-      // Gera o certificado uma única vez, registrando ambos os hashes quando
-      // a assinatura alterou os bytes do vídeo (original != final). O PDF do
-      // certificado acompanha o vídeo na origem (mesma pasta do share).
-      await this.certificateService.generateCertificate(
-        share.id,
-        file.id,
-        certFile,
-        shareInfo,
-        systemInfo,
-        embedResult
-          ? {
-              originalHash: embedResult.originalHash,
-              finalHash: embedResult.finalHash,
-            }
-          : undefined,
-        embedResult?.finalSize,
-      );
+        // 2) Embed no vídeo (só vídeo) com o código do novo certificado.
+        const embedResult =
+          await this.certificateService.embedCertificateInVideo(
+            share.id,
+            file.id,
+            file.name,
+            shareInfo,
+            {
+              precomputedOriginalHash: receivedHash,
+              certificateId,
+              sourceSha256,
+              hashComparisonStatus,
+            },
+          );
+        const finalHash = embedResult?.finalHash ?? null;
+
+        // 3) Persiste integridade/metadados do arquivo (§5.2).
+        await this.prisma.file
+          .update({
+            where: { id: file.id },
+            data: {
+              sha256: receivedHash,
+              finalSha256: finalHash,
+              hashComparisonStatus,
+              hashVerifiedAt,
+              technicalMetadata: JSON.stringify(technical.metadata),
+              technicalMetadataStatus: technical.status,
+              ...(embedResult ? { size: embedResult.finalSize } : {}),
+            },
+          })
+          .catch((err: unknown) => {
+            this.logger.warn(
+              `Falha ao persistir integridade do arquivo ${file.id}: ${
+                err instanceof Error ? err.message : String(err)
+              }`,
+            );
+          });
+
+        // 4) Custódia: extração declarada (se houver) + upload (§5.3).
+        const extractionAt = origin.extractionAt
+          ? origin.extractionAt instanceof Date
+            ? origin.extractionAt
+            : new Date(origin.extractionAt)
+          : null;
+        if (extractionAt && !isNaN(extractionAt.getTime())) {
+          await this.custodyService.append({
+            fileId: file.id,
+            shareId: share.id,
+            eventType: CustodyEventType.EXTRACTION,
+            actorId: null,
+            actorName: (origin.extractionOperatorName as string) ?? null,
+            occurredAt: extractionAt,
+            fileSha256: receivedHash,
+            sourceSnapshot: originSnapshot,
+            metadata: {
+              declared: true,
+              extractionTool: origin.extractionTool ?? null,
+              hashComparisonStatus,
+            },
+          });
+        }
+        await this.custodyService.append({
+          fileId: file.id,
+          shareId: share.id,
+          eventType: CustodyEventType.UPLOAD,
+          actorId: creatorId,
+          actorName: creatorName,
+          occurredAt: fileRecord.createdAt ?? new Date(),
+          fileSha256: receivedHash,
+          sourceSnapshot: originSnapshot,
+          metadata: { hashComparisonStatus, sourceSha256Present: !!sourceSha256 },
+        });
+
+        if (hashComparisonStatus === "DIVERGENTE") {
+          // §2.1: divergência nunca é ignorada — destacada no certificado,
+          // na custódia (acima) e na auditoria; não bloqueia o share.
+          this.logger.warn(
+            `Divergência de hash no arquivo ${file.id} do share ${share.id} (declarado != recebido)`,
+          );
+          void this.auditService?.record(AuditEvent.HASH_DIVERGENCE_DETECTED, {
+            userId: creatorId ?? undefined,
+            resource: file.id,
+            result: "warning",
+            metadata: { shareId: share.id, hashComparisonStatus },
+          });
+        }
+
+        const custodySoFar = await this.custodyService.listForFile(file.id);
+
+        // 5) Assinatura HMAC sobre o payload canônico (§9). Sem segredo,
+        // a emissão deste arquivo falha e é auditada (§2.1).
+        const issuedAt = new Date();
+        const certFile: CertificateFileInfo = {
+          fileName: file.name,
+          sizeBytes: file.size,
+          mimeType:
+            mime.contentType(file.name.split(".").pop() ?? "") ||
+            "application/octet-stream",
+          extension: file.name.split(".").pop() ?? "",
+          description: file.description ?? null,
+        };
+        const canonicalPayload = this.signingService.buildCanonicalPayload({
+          certificateId,
+          shareId: share.id,
+          fileId: file.id,
+          fileName: file.name,
+          organization,
+          organizationEmail,
+          ownerName: creatorName,
+          issuedAt,
+          receivedSha256: receivedHash,
+          finalSha256: finalHash,
+          sourceSha256,
+          hashComparisonStatus,
+          origin,
+          technicalMetadata: technical.metadata,
+          technicalMetadataStatus: technical.status,
+        });
+        const { signature, keyVersion } =
+          this.signingService.sign(canonicalPayload);
+        const validationUrl = appUrl
+          ? `${appUrl}/validar-certificado/${certificateId}`
+          : `/validar-certificado/${certificateId}`;
+
+        // 6) PDF (conteúdo) — o registro só é persistido após o PDF existir.
+        await this.certificateService.generateCertificate(
+          share.id,
+          file.id,
+          certFile,
+          shareInfo,
+          systemInfo,
+          {
+            originalHash: receivedHash,
+            finalHash: embedResult?.finalHash,
+          },
+          embedResult?.finalSize,
+          {
+            organization,
+            organizationEmail,
+            origin,
+            sourceSha256,
+            receivedSha256: receivedHash,
+            finalSha256: finalHash,
+            hashComparisonStatus,
+            hashVerifiedAt,
+            technicalMetadata: technical.metadata,
+            technicalMetadataStatus: technical.status,
+            custodyEvents: custodySoFar.map((event) => ({
+              eventType: event.eventType,
+              occurredAt: event.occurredAt,
+              actorName: event.actorName,
+            })),
+            certificate: {
+              id: certificateId,
+              issuedAt,
+              signature,
+              validationUrl,
+            },
+          },
+        );
+
+        // 7) Registro assinado + evento de custódia da emissão (§5.4).
+        await this.prisma.certificateRecord.create({
+          data: {
+            id: certificateId,
+            fileId: file.id,
+            shareId: share.id,
+            certificateVersion: CERTIFICATE_VERSION,
+            payloadVersion: CERTIFICATE_PAYLOAD_VERSION,
+            signedPayload: canonicalPayload,
+            signatureHmac: signature,
+            keyVersion,
+            issuedAt,
+          },
+        });
+        await this.custodyService.append({
+          fileId: file.id,
+          shareId: share.id,
+          eventType: CustodyEventType.CERTIFICATE_ISSUED,
+          actorId: creatorId,
+          actorName: creatorName,
+          occurredAt: issuedAt,
+          fileSha256: receivedHash,
+          metadata: { certificateId, hashComparisonStatus },
+        });
+        void this.auditService?.record(AuditEvent.CERTIFICATE_ISSUED, {
+          userId: creatorId ?? undefined,
+          resource: certificateId,
+          result: "success",
+          metadata: { shareId: share.id, fileId: file.id, hashComparisonStatus },
+        });
+      } catch (err: unknown) {
+        const message = err instanceof Error ? err.message : String(err);
+        this.logger.error(
+          `Falha ao gerar certificado do arquivo ${file.id} do share ${shareId}: ${message}`,
+          err instanceof Error ? err.stack : undefined,
+        );
+        void this.auditService?.record(
+          AuditEvent.CERTIFICATE_GENERATION_FAILED,
+          {
+            userId: creatorId ?? undefined,
+            resource: file.id,
+            result: "failure",
+            metadata: { shareId, error: message },
+          },
+        );
+      }
     }
   }
 
@@ -528,11 +800,35 @@ export class ShareService {
       this.validationService.validateExpiration(expirationDate, isUpdaterAdmin);
     }
 
+    // Origem da evidência (§6.2/§2.1): após a conclusão, qualquer campo de
+    // origem presente no corpo é rejeitado no backend (não só na interface).
+    // Antes da conclusão, a edição valida a matriz sobre os dados mesclados.
+    const bodyHasOrigin = hasOriginKeys(
+      body as unknown as Record<string, unknown>,
+    );
+    if (bodyHasOrigin && currentShare.uploadLocked) {
+      throw new BadRequestException(this.i18n.t("share.originLocked"));
+    }
+    let originUpdate: ReturnType<typeof normalizeShareOriginData> | undefined;
+    if (bodyHasOrigin) {
+      const merged: ShareOriginData = {
+        ...this.originFromShare(currentShare),
+      };
+      for (const field of SHARE_ORIGIN_FIELDS) {
+        const value = (body as unknown as Record<string, unknown>)[field];
+        if (value !== undefined)
+          (merged as unknown as Record<string, unknown>)[field] = value;
+      }
+      this.assertValidOrigin(merged);
+      originUpdate = normalizeShareOriginData(merged);
+    }
+
     const data: Prisma.ShareUpdateInput = {
       name: body.name !== undefined ? body.name || null : undefined,
       description:
         body.description !== undefined ? body.description || null : undefined,
       expiration: expirationDate,
+      ...(originUpdate ?? {}),
     };
 
     await this.prisma.share.update({ where: { id: shareId }, data });

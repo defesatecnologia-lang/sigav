@@ -1,4 +1,5 @@
 import {
+  Accordion,
   Alert,
   Button,
   Group,
@@ -20,6 +21,15 @@ import toast from "../../../utils/toast.util";
 import { generateAvailableLink } from "../../../utils/shareId.util";
 import { Timespan } from "../../../types/timespan.type";
 import FileDescriptionFields from "./sections/FileDescriptionFields";
+import FileSourceHashFields from "./sections/FileSourceHashFields";
+import ShareOriginFields from "./sections/ShareOriginFields";
+import {
+  emptyOriginFormValues,
+  originPayloadFromForm,
+  validateOriginForm,
+  type ShareOriginFormValues,
+} from "./sections/shareOriginForm";
+import { SHA256_HEX_REGEX } from "../../../utils/shareOrigin.util";
 
 const SimplifiedCreateUploadModal = ({
   uploadCallback,
@@ -51,6 +61,24 @@ const SimplifiedCreateUploadModal = ({
   });
 
   const [fileDescriptions, setFileDescriptions] = useState<Record<number, string>>({});
+  const [sourceSha256s, setSourceSha256s] = useState<Record<number, string>>({});
+  const [originValues, setOriginValues] = useState<ShareOriginFormValues>(
+    emptyOriginFormValues(),
+  );
+  const [originErrors, setOriginErrors] = useState<Partial<Record<string, string>>>({});
+  const [originTouched, setOriginTouched] = useState(false);
+
+  const setOriginField = (field: string, value: string | null) => {
+    setOriginValues((prev) => ({ ...prev, [field]: value ?? "" }));
+    if (originTouched) {
+      setOriginErrors(
+        validateOriginForm(
+          { ...originValues, [field]: value ?? "" },
+          (key) => t(key),
+        ),
+      );
+    }
+  };
 
   const form = useForm({
     initialValues: {
@@ -101,6 +129,17 @@ const SimplifiedCreateUploadModal = ({
       return;
     }
 
+    // Matriz §6.2 validada no cliente (backend reconfirma).
+    const originValidation = validateOriginForm(originValues, (key) => t(key));
+    setOriginTouched(true);
+    setOriginErrors(originValidation);
+    if (Object.keys(originValidation).length > 0) return;
+
+    const hasInvalidHash = Object.values(sourceSha256s).some(
+      (value) => value !== "" && !SHA256_HEX_REGEX.test(value),
+    );
+    if (hasInvalidHash) return;
+
     uploadCallback(
       {
         id: link,
@@ -112,10 +151,12 @@ const SimplifiedCreateUploadModal = ({
           password: undefined,
           maxViews: undefined,
         },
+        ...originPayloadFromForm(originValues),
       },
       files.map((file, index) => ({
         ...file,
         description: fileDescriptions[index] || undefined,
+        sourceSha256: sourceSha256s[index] || undefined,
       })),
     );
   });
@@ -163,6 +204,39 @@ const SimplifiedCreateUploadModal = ({
               }}
             />
           )}
+          <Accordion multiple defaultValue={["origin"]}>
+            <Accordion.Item value="origin" style={{ borderBottom: "none" }}>
+              <Accordion.Control>
+                <FormattedMessage id="upload.modal.accordion.origin.title" />
+              </Accordion.Control>
+              <Accordion.Panel>
+                <ShareOriginFields
+                  values={originValues}
+                  onChange={setOriginField}
+                  errors={originErrors}
+                />
+              </Accordion.Panel>
+            </Accordion.Item>
+            {files.length > 0 && (
+              <Accordion.Item value="file-hashes" style={{ borderBottom: "none" }}>
+                <Accordion.Control>
+                  <FormattedMessage id="upload.modal.accordion.file-hashes.title" />
+                </Accordion.Control>
+                <Accordion.Panel>
+                  <FileSourceHashFields
+                    files={files}
+                    sourceSha256s={sourceSha256s}
+                    onSourceSha256Change={(index, value) => {
+                      setSourceSha256s((prev) => ({
+                        ...prev,
+                        [index]: value,
+                      }));
+                    }}
+                  />
+                </Accordion.Panel>
+              </Accordion.Item>
+            )}
+          </Accordion>
           <Group justify="flex-end">
             <Button
               type="button"

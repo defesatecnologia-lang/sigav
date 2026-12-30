@@ -203,6 +203,34 @@ Os containers leem:
 > (entrada `internal.jwtSecret`, `locked=true`). A secret Docker é a fonte
 > autoritativa para o frontend; a do banco é usada pelo backend para assinar.
 
+### Chave HMAC dos certificados (variável de ambiente)
+
+Diferente dos secrets acima, a chave HMAC dos certificados de
+autenticidade é lida do **ambiente** do backend
+(`CERTIFICATE_HMAC_SECRET` — sem variante `*_FILE` e sem chave padrão),
+repassada pelo `docker-compose.prod.yml` a partir do `.env` do host.
+Gere uma única vez no servidor:
+
+```bash
+openssl rand -base64 32   # copie a saída
+printf '%s\n' 'CERTIFICATE_HMAC_SECRET=<cole a saída>' >> .env
+chmod 600 .env
+# recrie o backend com os mesmos arquivos do deploy, ex.:
+docker compose -f docker-compose.prod.yml -f docker-compose.lan-prod.yml up -d backend
+```
+
+- `CERTIFICATE_HMAC_KEY_VERSION` (padrão `1`) é a versão da chave gravada
+  em cada certificado emitido.
+- Sem `CERTIFICATE_HMAC_SECRET`, a emissão falha e o share conclui **sem
+  certificado** (com log/auditoria) — jamais é usada chave padrão.
+- Rotação: mova a chave atual para `CERTIFICATE_HMAC_SECRET_V1`, gere a
+  nova em `CERTIFICATE_HMAC_SECRET_V2` e defina
+  `CERTIFICATE_HMAC_KEY_VERSION=2` no `.env` do host; mantenha a V1
+  enquanto houver certificados v1 (versão sem chave retorna erro de
+  validação, nunca "válido") e recrie o backend.
+- Nunca versione o valor — só o nome da variável (o `.env` do host é
+  gitignored).
+
 ---
 
 ## 5. Passo a passo — Produção padrão (`docker-compose.yml`)

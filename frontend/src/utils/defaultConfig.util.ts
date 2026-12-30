@@ -52,5 +52,17 @@ export function getDefaultConfig(): Config[] {
       defaultValue: "",
       type: "string",
     },
+    {
+      key: "certificate.organization",
+      value: "Secretaria de Defesa Social",
+      defaultValue: "Secretaria de Defesa Social",
+      type: "string",
+    },
+    {
+      key: "certificate.organizationEmail",
+      value: "defesa.social@londrina.pr.gov.br",
+      defaultValue: "defesa.social@londrina.pr.gov.br",
+      type: "string",
+    },
   ];
 }

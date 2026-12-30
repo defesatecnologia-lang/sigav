@@ -369,6 +369,18 @@ export const configVariables = {
       secret: false,
     },
   },
+  certificate: {
+    organization: {
+      type: "string",
+      defaultValue: "Secretaria de Defesa Social",
+      secret: false,
+    },
+    organizationEmail: {
+      type: "string",
+      defaultValue: "defesa.social@londrina.pr.gov.br",
+      secret: false,
+    },
+  },
 } satisfies ConfigVariables;
 
 export type YamlConfig = {

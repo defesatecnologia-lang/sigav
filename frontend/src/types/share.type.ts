@@ -1,6 +1,28 @@
 import User from "./user.type";
 import { FileRecord } from "./File.type";
 
+/** Origem da evidência (certificado v1.1 §4.3) — manual, por compartilhamento. */
+export type ShareOriginData = {
+  sourceServerName?: string | null;
+  sourceServerAddress?: string | null;
+  sourceServerSerialNumber?: string | null;
+  sourceServerVersion?: string | null;
+  cameraId?: string | null;
+  cameraName?: string | null;
+  cameraLocation?: string | null;
+  cameraChannel?: string | null;
+  recorderType?: string | null;
+  recorderManufacturer?: string | null;
+  recorderModel?: string | null;
+  recorderVersion?: string | null;
+  recorderSerialNumber?: string | null;
+  recorderAddress?: string | null;
+  recorderChannel?: string | null;
+  extractionOperatorName?: string | null;
+  extractionAt?: string | null;
+  extractionTool?: string | null;
+};
+
 export type Share = {
   id: string;
   name?: string;
@@ -17,7 +39,7 @@ export type CompletedShare = Share & {
   maxDownloads?: number;
 };
 
-export type CreateShare = {
+export type CreateShare = ShareOriginData & {
   id: string;
   name?: string;
   description?: string;
@@ -27,7 +49,7 @@ export type CreateShare = {
   size?: number;
 };
 
-export type UpdateShare = {
+export type UpdateShare = ShareOriginData & {
   name?: string | null;
   description?: string | null;
   expiration?: string;
@@ -44,12 +66,14 @@ export type ShareMetaData = {
   isZipReady: boolean;
 };
 
-export type MyShare = Omit<Share, "hasPassword"> & {
-  views: number;
-  downloads?: number;
-  createdAt: Date;
-  security?: MyShareSecurity;
-};
+export type MyShare = Omit<Share, "hasPassword"> &
+  ShareOriginData & {
+    views: number;
+    downloads?: number;
+    createdAt: Date;
+    uploadLocked?: boolean;
+    security?: MyShareSecurity;
+  };
 
 export type ShareSecurity = {
   maxViews?: number;

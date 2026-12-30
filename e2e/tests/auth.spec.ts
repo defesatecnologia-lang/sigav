@@ -14,7 +14,7 @@ test.describe("Autenticação (E2E)", () => {
     await page.getByRole("link", { name: "Início", exact: true }).click();
     await expect(page).toHaveURL(`${BASE_URL}/`);
     await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
-    await expect(page.getByRole("button", { name: "Carregar Videos" })).toHaveCount(0);
+    await expect(page.getByRole("button", { name: "Selecionar arquivo" })).toHaveCount(0);
   });
 
   test("login com senha inválida exibe erro no campo de senha", async ({ page }) => {

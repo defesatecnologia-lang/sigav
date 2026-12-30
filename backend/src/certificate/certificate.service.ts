@@ -1,4 +1,4 @@
-import { Inject, Injectable, Logger } from "@nestjs/common";
+import { Inject, Injectable, Logger, Optional } from "@nestjs/common";
 import * as crypto from "crypto";
 import * as fs from "fs";
 import * as path from "path";
@@ -7,13 +7,16 @@ import { promisify } from "util";
 import PDFDocument from "pdfkit";
 import QRCode from "qrcode";
 import dayjs from "dayjs";
+import mime from "mime-types";
 import type { PluginFunc } from "dayjs";
 import utc from "dayjs/plugin/utc";
 import timezone from "dayjs/plugin/timezone";
 import "dayjs/locale/pt-br";
+import { ConfigService } from "../config/config.service";
 import { IUploadRepository } from "../storage/upload-repository.interface";
 import { CERTIFICATE_ASSETS_DIRECTORY } from "../constants";
 import { PrismaService } from "../prisma/prisma.service";
+import type { ShareOriginData } from "../share/domain/share-origin.validation";
 
 dayjs.extend(utc as PluginFunc);
 dayjs.extend(timezone as PluginFunc);
@@ -21,6 +24,9 @@ dayjs.extend(timezone as PluginFunc);
 // Os certificados exibem horário de Brasília (UTC-3) independentemente do
 // fuso do servidor (ex.: o container roda em UTC).
 const BRASILIA_TIMEZONE = "America/Sao_Paulo";
+
+export const DEFAULT_ORGANIZATION = "Secretaria de Defesa Social";
+export const DEFAULT_ORGANIZATION_EMAIL = "defesa.social@londrina.pr.gov.br";
 
 export interface CertificateFileInfo {
   fileName: string;
@@ -48,10 +54,100 @@ export interface CertificateEmbedResult {
   finalSize?: number;
 }
 
+export interface CertificateEmbedOptions {
+  precomputedOriginalHash?: string;
+  certificateId?: string;
+  sourceSha256?: string | null;
+  hashComparisonStatus?: string | null;
+}
+
+export interface TechnicalMetadataResult {
+  status: "OK" | "NAO_APLICAVEL" | "FALHA";
+  metadata: Record<string, unknown>;
+}
+
+export interface CertificateCustodySummary {
+  eventType: string;
+  occurredAt: Date;
+  actorName?: string | null;
+}
+
+export interface CertificateGenerateOptions {
+  organization?: string;
+  organizationEmail?: string;
+  origin?: ShareOriginData;
+  sourceSha256?: string | null;
+  receivedSha256?: string;
+  finalSha256?: string | null;
+  hashComparisonStatus?: string | null;
+  hashVerifiedAt?: Date | null;
+  technicalMetadata?: Record<string, unknown> | null;
+  technicalMetadataStatus?: string | null;
+  custodyEvents?: CertificateCustodySummary[];
+  certificate?: {
+    id: string;
+    issuedAt: Date;
+    signature: string;
+    validationUrl: string;
+  };
+}
+
 const FONT = "Helvetica";
 const FONT_BOLD = "Helvetica-Bold";
 
 const execFileAsync = promisify(execFile);
+
+const VIDEO_EXTENSIONS = new Set([
+  ".mp4",
+  ".mov",
+  ".m4v",
+  ".mkv",
+  ".webm",
+  ".avi",
+  ".flv",
+  ".wmv",
+  ".mpg",
+  ".mpeg",
+]);
+
+const AUDIO_EXTENSIONS = new Set([
+  ".mp3",
+  ".wav",
+  ".flac",
+  ".ogg",
+  ".aac",
+  ".wma",
+  ".m4a",
+  ".opus",
+]);
+
+const CUSTODY_LABELS: Record<string, string> = {
+  EXTRACAO: "EXTRAÇÃO",
+  LACRE: "LACRE",
+  TRANSFERENCIA: "TRANSFERÊNCIA",
+  UPLOAD: "UPLOAD",
+  CERTIFICADO_GERADO: "CERTIFICADO GERADO",
+  CERTIFICADO_VALIDADO: "CERTIFICADO VALIDADO",
+  CERTIFICADO_REVOGADO: "CERTIFICADO REVOGADO",
+};
+
+function custodyLabel(eventType: string): string {
+  return CUSTODY_LABELS[eventType] ?? eventType.replaceAll("_", " ");
+}
+
+function formatBrasilia(date: Date): string {
+  return dayjs(date)
+    .tz(BRASILIA_TIMEZONE)
+    .locale("pt-br")
+    .format("DD [de] MMMM [de] YYYY, HH:mm:ss");
+}
+
+function parseFrameRate(rate: unknown): number | null {
+  if (typeof rate !== "string") return null;
+  const [num, den] = rate.split("/").map(Number);
+  if (!num || !den) return null;
+  return Math.round((num / den) * 1000) / 1000;
+}
 
 @Injectable()
 export class CertificateService {
@@ -61,7 +157,28 @@ export class CertificateService {
     @Inject(IUploadRepository)
     private readonly repository: IUploadRepository,
     private readonly prisma: PrismaService,
+    @Optional() private readonly config?: ConfigService,
   ) {}
+
+  private institution(): { organization: string; organizationEmail: string } {
+    let organization = DEFAULT_ORGANIZATION;
+    let organizationEmail = DEFAULT_ORGANIZATION_EMAIL;
+    try {
+      const fromConfig = this.config?.getString("certificate.organization");
+      if (fromConfig?.trim()) organization = fromConfig.trim();
+    } catch {
+      // Config ainda não semeada (banco legado): usa os padrões v1.1.
+    }
+    try {
+      const fromConfig = this.config?.getString(
+        "certificate.organizationEmail",
+      );
+      if (fromConfig?.trim()) organizationEmail = fromConfig.trim();
+    } catch {
+      // idem
+    }
+    return { organization, organizationEmail };
+  }
 
   /**
    * Gera o hash SHA-256 de um arquivo no diretório do share.
@@ -81,10 +198,110 @@ export class CertificateService {
   }
 
   /**
+   * Metadados técnicos (§4.4): FFprobe sobre o arquivo COMO RECEBIDO (antes
+   * do embed). Nunca lança: falha vira status FALHA e não-AV vira
+   * NAO_APLICAVEL (o certificado nunca afirma metadados inexistentes).
+   */
+  async collectTechnicalMetadata(
+    shareId: string,
+    fileId: string,
+    fileName: string,
+  ): Promise<TechnicalMetadataResult> {
+    const ext = path.extname(fileName).toLowerCase();
+    const mimeType =
+      mime.contentType(fileName.split(".").pop() ?? "") ||
+      "application/octet-stream";
+    const isAv =
+      VIDEO_EXTENSIONS.has(ext) ||
+      AUDIO_EXTENSIONS.has(ext) ||
+      mimeType.startsWith("video/") ||
+      mimeType.startsWith("audio/");
+
+    if (!isAv) {
+      return {
+        status: "NAO_APLICAVEL",
+        metadata: { extension: ext.replace(/^\./, ""), mimeType },
+      };
+    }
+
+    try {
+      const srcPath = this.repository.resolveAbsoluteFile(
+        `${shareId}/${fileId}`,
+      );
+      const { stdout } = await execFileAsync(
+        "ffprobe",
+        [
+          "-v",
+          "error",
+          "-show_streams",
+          "-show_format",
+          "-of",
+          "json",
+          srcPath,
+        ],
+        { timeout: 60_000, maxBuffer: 4 * 1024 * 1024 },
+      );
+      const parsed = JSON.parse(stdout) as {
+        streams?: Array<Record<string, unknown>>;
+        format?: Record<string, unknown>;
+      };
+      const streams = parsed.streams ?? [];
+      const video = streams.find((s) => s.codec_type === "video");
+      const audio = streams.find((s) => s.codec_type === "audio");
+      const format = parsed.format ?? {};
+      const tags = (format.tags ?? {}) as Record<string, unknown>;
+
+      const metadata: Record<string, unknown> = {
+        format: (format.format_name as string) ?? null,
+        durationSeconds:
+          format.duration != null ? Number(format.duration) : null,
+        sizeBytes: format.size != null ? Number(format.size) : null,
+        bitRate: format.bit_rate != null ? Number(format.bit_rate) : null,
+        creationTime: (tags.creation_time as string) ?? null,
+        mimeType,
+      };
+      if (video) {
+        metadata.video = {
+          codec: video.codec_name ?? null,
+          width: video.width ?? null,
+          height: video.height ?? null,
+          fps: parseFrameRate(video.avg_frame_rate ?? video.r_frame_rate),
+        };
+      }
+      if (audio) {
+        metadata.audio = { codec: audio.codec_name ?? null };
+      }
+      // Remove nulos para o JSON persistido/impresso ficar enxuto.
+      for (const key of Object.keys(metadata)) {
+        if (metadata[key] == null) delete metadata[key];
+      }
+      return { status: "OK", metadata };
+    } catch (err: unknown) {
+      this.logger.warn(
+        `FFprobe falhou para ${shareId}/${fileId}: ${
+          err instanceof Error ? err.message : String(err)
+        }`,
+      );
+      return {
+        status: "FALHA",
+        metadata: {
+          extension: ext.replace(/^\./, ""),
+          mimeType,
+          error:
+            err instanceof Error
+              ? err.message.slice(0, 200)
+              : String(err).slice(0, 200),
+        },
+      };
+    }
+  }
+
+  /**
    * Embutir os metadados de certificação no próprio vídeo (in place): o
    * arquivo original é substituído pela versão com metadados, mantendo o mesmo
    * File record e o mesmo nome. O hash original (pré-embutido) e o hash final
    * (compartilhado) são retornados para constarem no certificado PDF.
+   * O comentário embutido NÃO contém e-mail pessoal do responsável (§8).
    * Para arquivos que não são vídeo, não faz nada (retorna undefined).
    */
   async embedCertificateInVideo(
@@ -92,42 +309,42 @@ export class CertificateService {
     fileId: string,
     fileName: string,
     share: CertificateShareInfo,
+    options: CertificateEmbedOptions = {},
   ): Promise<CertificateEmbedResult | undefined> {
-    const originalHash = await this.sha256OfShareFile(shareId, fileId);
+    const originalHash =
+      options.precomputedOriginalHash ??
+      (await this.sha256OfShareFile(shareId, fileId));
     const ext = path.extname(fileName).toLowerCase();
 
-    const videoExtensions = new Set([
-      ".mp4",
-      ".mov",
-      ".m4v",
-      ".mkv",
-      ".webm",
-      ".avi",
-      ".flv",
-      ".wmv",
-    ]);
-    if (!videoExtensions.has(ext)) {
+    if (!VIDEO_EXTENSIONS.has(ext)) {
       this.logger.warn(
         `extensão "${ext}" do arquivo ${fileId} não suporta assinatura de vídeo; pulando`,
       );
       return undefined;
     }
 
-    const verificationCode = crypto
-      .createHash("sha256")
-      .update(`${share.id}:${fileId}`)
-      .digest("hex")
-      .slice(0, 36);
-    const formattedCode = `${verificationCode.slice(0, 8)}-${verificationCode.slice(8, 12)}-${verificationCode.slice(12, 16)}-${verificationCode.slice(16, 20)}-${verificationCode.slice(20, 32)}`;
+    const verificationCode =
+      options.certificateId ??
+      (() => {
+        const derived = crypto
+          .createHash("sha256")
+          .update(`${share.id}:${fileId}`)
+          .digest("hex")
+          .slice(0, 36);
+        return `${derived.slice(0, 8)}-${derived.slice(8, 12)}-${derived.slice(12, 16)}-${derived.slice(16, 20)}-${derived.slice(20, 32)}`;
+      })();
 
-    const comment = [
+    const commentParts = [
       "Certificado de autenticidade",
-      `Código: ${formattedCode}`,
+      `Código: ${verificationCode}`,
       `Hash SHA-256 (original): ${originalHash}`,
+      ...(options.sourceSha256
+        ? [`Hash SHA-256 (declarado na origem): ${options.sourceSha256}`]
+        : []),
       `Share: ${share.id}`,
       `Proprietário: ${share.ownerName ?? "—"}`,
-      `E-mail: ${share.ownerEmail ?? "—"}`,
-    ].join(" | ");
+    ];
+    const comment = commentParts.join(" | ");
 
     const srcRelPath = `${shareId}/${fileId}`;
     const outRelPath = `${shareId}/${fileId}.signed-tmp${ext}`;
@@ -203,9 +420,14 @@ export class CertificateService {
   }
 
   /**
-   * Gera o certificado em PDF replicando o modelo de docs/certificado.pdf.
-   * Salva em {shareId}/{fileId}.certificado.pdf dentro do diretório do share.
-   * Retorna o caminho relativo e o hash do arquivo original.
+   * Gera o certificado em PDF (layout v1.1, §8) replicando o modelo visual
+   * existente. Salva em {shareId}/{fileId}.certificado.pdf dentro do
+   * diretório do share. Retorna o caminho relativo e o hash recebido.
+   * Seções de origem/dispositivo são omitidas quando não informadas.
+   * O certificado é sempre de página única (como no modelo anterior): as
+   * linhas são medidas antes da renderização e a densidade é reduzida até
+   * caber em uma página A4, com as chaves de hash do modelo anterior
+   * ("Hash SHA-256:" e "Hash final (pós-metadados):").
    */
   async generateCertificate(
     shareId: string,
@@ -215,25 +437,39 @@ export class CertificateService {
     system: CertificateSystemInfo,
     hashes?: { originalHash?: string; finalHash?: string },
     finalSizeBytes?: number | bigint,
+    options: CertificateGenerateOptions = {},
   ): Promise<{ relativePath: string; hash: string }> {
-    const originalHash =
-      hashes?.originalHash ?? (await this.sha256OfShareFile(shareId, fileId));
+    const institutional = this.institution();
+    const organization =
+      options.organization?.trim() || institutional.organization;
+    const organizationEmail =
+      options.organizationEmail?.trim() || institutional.organizationEmail;
+
+    const receivedHash =
+      options.receivedSha256 ??
+      hashes?.originalHash ??
+      (await this.sha256OfShareFile(shareId, fileId));
     const finalHash =
-      hashes?.finalHash && hashes.finalHash !== originalHash
+      options.finalSha256 ??
+      (hashes?.finalHash && hashes.finalHash !== receivedHash
         ? hashes.finalHash
-        : undefined;
+        : undefined);
+    const hashComparisonStatus =
+      options.hashComparisonStatus ??
+      (options.sourceSha256
+        ? options.sourceSha256.toLowerCase() === receivedHash.toLowerCase()
+          ? "CONFIRMADO"
+          : "DIVERGENTE"
+        : "NAO_INFORMADO");
+
     const relativePath = `${shareId}/${fileId}.certificado.pdf`;
     this.repository.createShareDirectory(shareId);
 
-    const now = dayjs();
-    const nowLabel = now
-      .tz(BRASILIA_TIMEZONE)
-      .locale("pt-br")
-      .format("DD [de] MMMM [de] YYYY, HH:mm:ss");
-    const shareCreated = dayjs(share.createdAt)
-      .tz(BRASILIA_TIMEZONE)
-      .locale("pt-br")
-      .format("DD [de] MMMM [de] YYYY, HH:mm:ss");
+    const now = new Date();
+    const nowLabel = formatBrasilia(now);
+    const shareCreated = formatBrasilia(share.createdAt);
+    const issuedAt = options.certificate?.issuedAt ?? now;
+    const issuedLabel = formatBrasilia(issuedAt);
 
     const stream = this.repository.createWriteStream(relativePath);
     const doc = new PDFDocument({
@@ -242,7 +478,7 @@ export class CertificateService {
       margin: 50,
       info: {
         Title: `Certificado de Autenticidade - ${file.fileName}`,
-        Author: share.ownerName ?? "Sistema",
+        Author: organization,
         Subject: "Certificado de arquivo enviado",
       },
     });
@@ -250,25 +486,40 @@ export class CertificateService {
 
     const pageWidth = doc.page.width;
     const pageHeight = doc.page.height;
-
-    // Fundo verde-água claro (modelo ~#F5FBF9)
-    doc.rect(0, 0, pageWidth, pageHeight).fill("#F5FBF9");
-
-    // Faixa superior decorativa
-    doc.rect(0, 0, pageWidth, 18).fill("#2E8B8B");
-
-    // Layout de página única: margens laterais de 50pt e largura de conteúdo
-    // centralizada na página. Centralizar via x=centerX com width desloca o
-    // texto para a direita (o PDFKit centraliza DENTRO de [x, x+width]).
     const margin = 50;
     const contentWidth = pageWidth - margin * 2;
 
+    const drawFooter = () => {
+      doc.fillColor("#999999").fontSize(8).font(FONT);
+      doc.text(
+        `Certificado gerado em ${nowLabel} — horário de Brasília - Brasil`,
+        margin,
+        pageHeight - margin - 12,
+        { align: "center", width: contentWidth, lineBreak: false },
+      );
+    };
+
+    // Página ÚNICA (como no modelo anterior): nenhum addPage/pageBreak é
+    // emitido — o conteúdo é compactado (fontes/espaçamentos e campos
+    // fundidos em uma linha) para caber em uma página A4, inclusive com a
+    // origem completa. NÃO registrar handler de pageAdded aqui: o rodapé
+    // desenhado pelo handler movia doc.y para o fim da página e cada linha
+    // seguinte quebrava para uma página nova (certificado com dezenas de
+    // páginas, com a verificação órfã no fim).
+    doc.rect(0, 0, pageWidth, pageHeight).fill("#F5FBF9");
+    doc.rect(0, 0, pageWidth, 18).fill("#2E8B8B");
+
     const centerText = (
       text: string,
-      y: number,
-      options: { fontSize?: number; color?: string; bold?: boolean } = {},
+      optionsAt: {
+        fontSize?: number;
+        color?: string;
+        bold?: boolean;
+        y?: number;
+      } = {},
     ) => {
-      const { fontSize = 10, color = "#333333", bold = false } = options;
+      const { fontSize = 10, color = "#333333", bold = false } = optionsAt;
+      const y = optionsAt.y ?? doc.y;
       doc
         .font(bold ? FONT_BOLD : FONT)
         .fillColor(color)
@@ -276,11 +527,18 @@ export class CertificateService {
         .text(text, margin, y, {
           align: "center",
           width: contentWidth,
-          lineBreak: false,
+          lineBreak: true,
         });
+      doc.y =
+        y +
+        doc.heightOfString(text, {
+          width: contentWidth,
+          lineBreak: true,
+        }) +
+        2;
     };
 
-    // Cabeçalho padrão: logo (Secretaria de Defesa Social) + texto + brasão da
+    // Cabeçalho padrão: logo + texto (organização da config) + brasão da
     // Guarda Municipal de Londrina, com o nome centralizado na linha abaixo.
     const logoPath = path.join(CERTIFICATE_ASSETS_DIRECTORY, "logo_pml_fb.png");
     const brasaoPath = path.join(
@@ -288,16 +546,26 @@ export class CertificateService {
       "Brasao_GML.png",
     );
 
-    const brasaoH = 46;
+    const brasaoH = 36;
     const brasaoW = (brasaoH * 820) / 963; // 820x963
     const headerGap = 16;
-    const headerText = "SECRETARIA DE DEFESA SOCIAL";
-    const headerTextSize = 22;
+    const headerText = organization.toUpperCase();
+    let headerTextSize = 22;
     doc.font(FONT_BOLD).fontSize(headerTextSize);
+    // A organização precisa caber na linha mantendo o tamanho da fonte
+    // (§2.1); se uma edição administrativa a alongar, reduz só o necessário.
+    while (
+      headerTextSize > 10 &&
+      doc.widthOfString(headerText) >
+        contentWidth - 100 - brasaoW - headerGap * 2
+    ) {
+      headerTextSize -= 1;
+      doc.fontSize(headerTextSize);
+    }
     const headerTextW = doc.widthOfString(headerText);
-    const logoW = Math.min(
-      100,
-      contentWidth - headerTextW - headerGap * 2 - brasaoW,
+    const logoW = Math.max(
+      40,
+      Math.min(100, contentWidth - headerTextW - headerGap * 2 - brasaoW),
     );
     const logoH = (logoW * 51) / 160; // 160x51
     const headerTotalW = logoW + headerGap + headerTextW + headerGap + brasaoW;
@@ -333,180 +601,477 @@ export class CertificateService {
       this.logger.warn(`brasão do cabeçalho não encontrado: ${brasaoPath}`);
     }
 
-    centerText("Guarda Municipal de Londrina", headerY + brasaoH + 8, {
-      fontSize: 13,
+    doc.y = headerY + brasaoH + 6;
+    centerText("Guarda Municipal de Londrina", {
+      fontSize: 12,
       color: "#2E8B8B",
       bold: true,
     });
+    doc.y += 2;
+    centerText("Certificado de Autenticidade", { fontSize: 20, bold: true });
+    centerText(
+      `Arquivo gerado em ${nowLabel} · Horário oficial de Brasília (UTC−3)`,
+      { fontSize: 9, color: "#555555" },
+    );
 
-    // Título
-    centerText("Certificado de Autenticidade", 104, {
-      fontSize: 22,
-      bold: true,
-    });
-
-    // Data/hora de geração
-    centerText(`Arquivo gerado em ${nowLabel}`, 132, {
-      fontSize: 10,
-      color: "#555555",
-    });
-    centerText("Horário oficial de Brasília (UTC−3)", 145, {
-      fontSize: 9,
-      color: "#777777",
-    });
-
-    // Nome do documento em destaque
-    this.roundRect(doc, 60, 156, pageWidth - 120, 34, 8);
-    doc.fillColor("#2E8B8B").font(FONT_BOLD).fontSize(14);
-    doc.text(file.fileName, margin, 164, {
+    // Nome do documento em destaque.
+    let bannerFont = 14;
+    doc.font(FONT_BOLD).fontSize(bannerFont);
+    while (
+      bannerFont > 8 &&
+      doc.widthOfString(file.fileName) > contentWidth - 16
+    ) {
+      bannerFont -= 1;
+      doc.fontSize(bannerFont);
+    }
+    const bannerY = doc.y;
+    this.roundRect(doc, 60, bannerY, pageWidth - 120, 30, 8);
+    doc.fillColor("#2E8B8B").font(FONT_BOLD).fontSize(bannerFont);
+    doc.text(file.fileName, margin, bannerY + 8, {
       align: "center",
       width: contentWidth,
       lineBreak: false,
     });
+    doc.y = bannerY + 33;
 
-    // Código de verificação (UUID baseado no hash)
-    const verificationCode = crypto
-      .createHash("sha256")
-      .update(`${share.id}:${fileId}`)
-      .digest("hex")
-      .slice(0, 36);
-    const formattedCode = `${verificationCode.slice(0, 8)}-${verificationCode.slice(8, 12)}-${verificationCode.slice(12, 16)}-${verificationCode.slice(16, 20)}-${verificationCode.slice(20, 32)}`;
-
-    centerText(`Código para verificação: ${formattedCode}`, 200, {
-      fontSize: 10,
+    const verificationCode =
+      options.certificate?.id ??
+      (() => {
+        const derived = crypto
+          .createHash("sha256")
+          .update(`${share.id}:${fileId}`)
+          .digest("hex")
+          .slice(0, 36);
+        return `${derived.slice(0, 8)}-${derived.slice(8, 12)}-${derived.slice(12, 16)}-${derived.slice(16, 20)}-${derived.slice(20, 32)}`;
+      })();
+    centerText(`Código para verificação: ${verificationCode}`, {
+      fontSize: 9.5,
     });
+    doc.y += 2;
 
-    // Cartão de metadados
-    let y = 226;
-    const rowHeight = 16;
-    // Coluna de valores após o label mais largo ("Caminho de armazenamento:"
-    // termina em ~205pt). Se ficar em 175, labels longos como "Hash final
-    // (pós-metadados):" e "Caminho de armazenamento:" sobrepõem o valor.
-    const valueX = 210;
-    const drawLabel = (label: string, value: string, fontSize = 10) => {
-      doc.fillColor("#2E8B8B").font(FONT_BOLD).fontSize(10).text(label, 65, y);
-      doc
-        .fillColor("#333333")
-        .font(FONT)
-        .fontSize(fontSize)
-        .text(value, valueX, y, { lineBreak: false });
-      y += rowHeight;
+    const labelX = 60;
+    const valueX = 222;
+    const valueW = pageWidth - valueX - margin;
+    // As seções abaixo apenas COLETAM as linhas (drawKv/section não desenham
+    // ainda): a altura total é medida antes de desenhar e a densidade
+    // (fontes/espaçamentos) é reduzida até caber na página única — inclusive
+    // com descrição/custódia longas, sem emitir quebra de página.
+    type CertRow =
+      | { kind: "section"; title: string }
+      | {
+          kind: "kv";
+          label: string;
+          value: string;
+          opts: { fontSize?: number; highlight?: boolean };
+        };
+    const certRows: CertRow[] = [];
+    const drawKv = (
+      label: string,
+      value: string,
+      opts: { fontSize?: number; highlight?: boolean } = {},
+    ) => {
+      certRows.push({ kind: "kv", label, value, opts });
+    };
+    const section = (title: string) => {
+      certRows.push({ kind: "section", title });
     };
 
-    drawLabel("Documento ID:", share.id);
-    drawLabel("Arquivo ID:", fileId);
-    drawLabel("Proprietário:", share.ownerName ?? "—");
-    drawLabel("E-mail:", share.ownerEmail ?? "—");
-    drawLabel("Criado em:", shareCreated);
-    drawLabel("Tamanho:", `${file.sizeBytes.toString()} bytes`);
+    // 1. Identificação institucional
+    section("1. Identificação institucional");
+    drawKv("Organização:", organization);
+    drawKv("E-mail institucional:", organizationEmail, { fontSize: 8.5 });
+
+    // 2. Identificação do compartilhamento (+ Servidor SIGAV rotulado)
+    section("2. Identificação do compartilhamento");
+    drawKv("Documento ID:", share.id);
+    drawKv("Arquivo ID:", fileId);
+    drawKv("Responsável:", share.ownerName ?? "—");
+    drawKv("Criado em:", shareCreated);
+    drawKv(
+      "Servidor SIGAV (geração):",
+      `${system.serverName} · ${system.platform}`,
+    );
+
+    // 3. Identificação do arquivo (+ dados técnicos). O nome já está na
+    // faixa de destaque acima — não repetir aqui.
+    section("3. Identificação do arquivo");
+    drawKv(
+      "Extensão/MIME:",
+      `${file.extension || "—"} · ${file.mimeType || "—"}`,
+    );
+    drawKv("Tamanho:", `${file.sizeBytes.toString()} bytes`);
     if (
       finalSizeBytes &&
       finalSizeBytes.toString() !== file.sizeBytes.toString()
     ) {
-      drawLabel("Tamanho final:", `${finalSizeBytes.toString()} bytes`);
+      drawKv("Tamanho final:", `${finalSizeBytes.toString()} bytes`);
     }
-    drawLabel("Extensão:", file.extension || "—");
-    drawLabel("Tipo (MIME):", file.mimeType || "—");
-    drawLabel("Descrição:", file.description ?? "—");
+    if (file.description) drawKv("Descrição:", file.description);
 
-    // Hash SHA-256 (64 caracteres hex): fonte reduzida para caber inteiro na
-    // largura disponível (valueX até a margem direita) sem quebrar a linha.
-    drawLabel("Hash SHA-256:", originalHash, 9);
-    if (finalHash) {
-      drawLabel("Hash final (pós-metadados):", finalHash, 9);
+    const tech = options.technicalMetadata ?? {};
+    const videoMeta = tech.video as
+      | { codec?: string; width?: number; height?: number; fps?: number }
+      | undefined;
+    const audioMeta = tech.audio as { codec?: string } | undefined;
+    // Dados técnicos fundidos em duas linhas (codec/resolução/fps e
+    // áudio/formato/duração/criação) para caber na página única.
+    if (options.technicalMetadataStatus === "OK") {
+      const videoParts: string[] = [];
+      if (videoMeta?.codec) videoParts.push(String(videoMeta.codec));
+      if (videoMeta?.width && videoMeta?.height)
+        videoParts.push(`${videoMeta.width}×${videoMeta.height}`);
+      if (videoMeta?.fps) videoParts.push(`${String(videoMeta.fps)} fps`);
+      if (videoParts.length > 0) drawKv("Vídeo:", videoParts.join(" · "));
+
+      const restParts: string[] = [];
+      if (audioMeta?.codec) restParts.push(`áudio ${String(audioMeta.codec)}`);
+      if (typeof tech.durationSeconds === "number")
+        restParts.push(`duração ${Math.round(tech.durationSeconds)} s`);
+      if (tech.format) restParts.push(String(tech.format));
+      if (tech.creationTime) {
+        const created = new Date(String(tech.creationTime));
+        restParts.push(
+          isNaN(created.getTime())
+            ? String(tech.creationTime)
+            : formatBrasilia(created),
+        );
+      }
+      if (restParts.length > 0)
+        drawKv("Áudio/duração/formato:", restParts.join(" · "));
     }
 
-    // Dados do sistema
-    y += 22;
-    doc
-      .rect(55, y, pageWidth - 110, 2)
-      .fillColor("#CCCCCC")
-      .fill();
-    y += 10;
-    doc
-      .fillColor("#2E8B8B")
-      .font(FONT_BOLD)
-      .fontSize(11)
-      .text("Dados do sistema", 65, y);
-    y += 16;
+    const origin = options.origin ?? {};
+    const hasServerOrCamera = Boolean(
+      origin.sourceServerName ||
+      origin.sourceServerAddress ||
+      origin.sourceServerSerialNumber ||
+      origin.sourceServerVersion ||
+      origin.cameraId ||
+      origin.cameraName ||
+      origin.cameraLocation ||
+      origin.cameraChannel,
+    );
 
-    const sysEntries: [string, string][] = [
-      ["Plataforma:", system.platform],
-      ["Servidor:", system.serverName],
+    // 4. Identificação Origem — campos correlatos fundidos
+    // em uma linha cada (a página única não comporta uma linha por campo).
+    if (hasServerOrCamera) {
+      section("4. Identificação Origem");
+      const serverParts = [origin.sourceServerName, origin.sourceServerAddress]
+        .filter(Boolean)
+        .map(String);
+      if (serverParts.length > 0)
+        drawKv("Servidor das Câmeras:", serverParts.join(" · "));
+      const serverMetaParts = [
+        origin.sourceServerSerialNumber &&
+          `série ${String(origin.sourceServerSerialNumber)}`,
+        origin.sourceServerVersion && String(origin.sourceServerVersion),
+      ].filter(Boolean) as string[];
+      if (serverMetaParts.length > 0)
+        drawKv("Série/versão (servidor):", serverMetaParts.join(" · "));
+      const cameraParts = [
+        origin.cameraName && String(origin.cameraName),
+        origin.cameraId && `ID ${String(origin.cameraId)}`,
+        origin.cameraChannel && `canal ${String(origin.cameraChannel)}`,
+      ].filter(Boolean) as string[];
+      if (cameraParts.length > 0) drawKv("Câmera:", cameraParts.join(" · "));
+      if (origin.cameraLocation)
+        drawKv("Localização da câmera:", String(origin.cameraLocation));
+    }
+
+    // 5. Dispositivo de gravação
+    if (origin.recorderType) {
+      section("5. Dispositivo de gravação");
+      const recorderParts = [
+        String(origin.recorderType),
+        origin.recorderType !== "CAMERA" && origin.recorderManufacturer
+          ? String(origin.recorderManufacturer)
+          : null,
+        origin.recorderType !== "CAMERA" && origin.recorderModel
+          ? String(origin.recorderModel)
+          : null,
+      ].filter(Boolean) as string[];
+      drawKv("Dispositivo:", recorderParts.join(" · "));
+      if (origin.recorderType !== "CAMERA") {
+        const recorderMetaParts = [
+          origin.recorderSerialNumber &&
+            `série ${String(origin.recorderSerialNumber)}`,
+          origin.recorderVersion && String(origin.recorderVersion),
+        ].filter(Boolean) as string[];
+        if (recorderMetaParts.length > 0)
+          drawKv("Série/versão:", recorderMetaParts.join(" · "));
+        const recorderAddressParts = [
+          origin.recorderAddress && String(origin.recorderAddress),
+          origin.recorderChannel && `canal ${String(origin.recorderChannel)}`,
+        ].filter(Boolean) as string[];
+        if (recorderAddressParts.length > 0)
+          drawKv("Endereço/canal:", recorderAddressParts.join(" · "));
+      }
+    }
+
+    // 6. Dados da extração
+    const hasExtraction = Boolean(
+      origin.extractionOperatorName ||
+      origin.extractionAt ||
+      origin.extractionTool,
+    );
+    if (hasExtraction) {
+      section("6. Dados da extração");
+      if (origin.extractionOperatorName)
+        drawKv("Operador da extração:", String(origin.extractionOperatorName));
+      const extractionParts: string[] = [];
+      if (origin.extractionAt) {
+        const at = new Date(origin.extractionAt as string);
+        extractionParts.push(
+          isNaN(at.getTime())
+            ? String(origin.extractionAt)
+            : formatBrasilia(at),
+        );
+      }
+      if (origin.extractionTool)
+        extractionParts.push(String(origin.extractionTool));
+      if (extractionParts.length > 0)
+        drawKv("Data/Ferramenta:", extractionParts.join(" · "));
+    }
+
+    // 7. Integridade e custódia. As chaves de hash são as do modelo
+    // anterior: "Hash SHA-256:" (original, como recebido) e "Hash final
+    // (pós-metadados):" (a do arquivo entregue). O hash declarado na
+    // origem é um terceiro valor, só exibido quando informado.
+    section("7. Integridade e custódia");
+    if (options.sourceSha256)
+      drawKv("Hash SHA-256 (origem):", options.sourceSha256, { fontSize: 8 });
+    drawKv("Hash SHA-256:", receivedHash, { fontSize: 8 });
+    if (finalHash)
+      drawKv("Hash final (pós-metadados):", finalHash, { fontSize: 8 });
+    // A comparação declarado × recebido só existe quando o operador
+    // informou o hash da origem. Sem ele, "NÃO INFORMADO" confundia: o
+    // rastreio é feito pelo hash recebido embutido no vídeo (comment) e
+    // pela conferência do arquivo baixado com o hash final acima.
+    if (options.sourceSha256) {
+      const comparisonLabel =
+        hashComparisonStatus === "DIVERGENTE" ? "DIVERGENTE" : "CONFIRMADO";
+      drawKv(
+        "Comparação de hashes:",
+        options.hashVerifiedAt
+          ? `${comparisonLabel} (declarado × recebido, ${formatBrasilia(options.hashVerifiedAt)})`
+          : `${comparisonLabel} (declarado × recebido)`,
+        { highlight: hashComparisonStatus === "DIVERGENTE" },
+      );
+    } else if (finalHash) {
+      drawKv(
+        "Rastreio no vídeo:",
+        "Hash SHA-256 recebido embutido nos metadados (comment) do vídeo",
+        { fontSize: 8.5 },
+      );
+    }
+
+    if (options.custodyEvents && options.custodyEvents.length > 0) {
+      const custodyText = options.custodyEvents
+        .map(
+          (event) =>
+            `${formatBrasilia(event.occurredAt)} — ${custodyLabel(event.eventType)}${
+              event.actorName ? ` (${event.actorName})` : ""
+            }`,
+        )
+        .join("; ");
+      drawKv("Custódia:", custodyText, { fontSize: 8.5 });
+    }
+
+    // 8. Autenticidade
+    section("8. Autenticidade");
+    if (options.certificate) {
+      drawKv(
+        "Certificado (ID/emissão):",
+        `${options.certificate.id} · ${issuedLabel}`,
+        { fontSize: 8 },
+      );
+      drawKv("Assinatura HMAC:", options.certificate.signature, {
+        fontSize: 8,
+      });
+    } else {
+      drawKv("Código para verificação:", verificationCode);
+      drawKv("Data de emissão:", issuedLabel);
+    }
+
+    // --- Medição e renderização das linhas coletadas (página única) ---
+    const finalHashKey = finalHash
+      ? "Hash final (pós-metadados)"
+      : "Hash SHA-256";
+    const hashInstructions = [
+      "Para conferir a integridade do arquivo baixado, recalcule o SHA-256 dele",
+      "(`sha256sum <arquivo>`, `shasum -a 256 <arquivo>` ou `Get-FileHash <arquivo>`)",
+      `e compare o resultado com o “${finalHashKey}” da seção 7 e com a validação`,
+      "on-line do QR Code.",
+      ...(options.sourceSha256
+        ? [
+            "O hash declarado na origem é conferido apenas por meio da validação",
+            "on-line, pois o embed de metadados altera os bytes do vídeo entregue.",
+          ]
+        : finalHash
+          ? [
+              "O Hash SHA-256 recebido fica embutido nos metadados (comment) do",
+              "vídeo para rastreio até a origem no SIGAV.",
+            ]
+          : []),
+    ].join(" ");
+    const qrSize = 54;
+    const instructionsX = labelX + qrSize + 14;
+    const instructionsW = pageWidth - instructionsX - margin;
+    doc.font(FONT).fontSize(8.5);
+    const instructionsH = doc.heightOfString(hashInstructions, {
+      width: instructionsW,
+    });
+    const qrBlockH =
+      6 +
+      15 +
+      Math.max(qrSize, instructionsH) +
+      4 +
+      (options.certificate?.validationUrl ? 12 : 0);
+    const availableH = pageHeight - margin - 22 - qrBlockH - doc.y;
+
+    const tiers = [
+      { labelFont: 9, valueCap: 8.5, rowGap: 1.4, sectionGap: 4 },
+      { labelFont: 9, valueCap: 8, rowGap: 0.9, sectionGap: 2.5 },
+      { labelFont: 8.5, valueCap: 7.5, rowGap: 0.5, sectionGap: 1.5 },
+      { labelFont: 8, valueCap: 7, rowGap: 0.2, sectionGap: 1 },
     ];
-    for (const [label, value] of sysEntries) {
-      doc.fillColor("#2E8B8B").font(FONT_BOLD).fontSize(10).text(label, 65, y);
-      doc
-        .fillColor("#333333")
-        .font(FONT)
-        .fontSize(10)
-        .text(value, valueX, y, { lineBreak: false });
-      y += rowHeight;
+    const measureRows = (tier: (typeof tiers)[number]): number => {
+      let total = 0;
+      for (const row of certRows) {
+        if (row.kind === "section") {
+          doc.font(FONT_BOLD).fontSize(11);
+          total += tier.sectionGap + doc.heightOfString(row.title) + 2;
+        } else {
+          doc.font(FONT_BOLD).fontSize(tier.labelFont);
+          const labelH = doc.heightOfString(row.label, {
+            width: valueX - labelX - 6,
+          });
+          doc
+            .font(FONT)
+            .fontSize(Math.min(row.opts.fontSize ?? 8.5, tier.valueCap));
+          const valueH = doc.heightOfString(row.value, { width: valueW });
+          total += Math.max(labelH, valueH) + tier.rowGap;
+        }
+      }
+      return total;
+    };
+    const tier =
+      tiers.find((candidate) => measureRows(candidate) <= availableH) ??
+      tiers[tiers.length - 1];
+    // Último recurso (textos muito longos): encurta só valores longos de
+    // texto livre — nunca hashes/IDs (≤64 caracteres) — até caber.
+    for (
+      let attempt = 0;
+      attempt < 8 && measureRows(tier) > availableH;
+      attempt++
+    ) {
+      let longest: Extract<CertRow, { kind: "kv" }> | undefined;
+      for (const row of certRows) {
+        if (
+          row.kind === "kv" &&
+          row.value.length > 80 &&
+          (!longest || row.value.length > longest.value.length)
+        ) {
+          longest = row;
+        }
+      }
+      if (!longest) break;
+      longest.value =
+        longest.value
+          .slice(0, Math.floor(longest.value.length * 0.75))
+          .trimEnd() + "…";
     }
 
-    // Eventos do documento
-    y += 10;
-    doc
-      .rect(55, y, pageWidth - 110, 2)
-      .fillColor("#CCCCCC")
-      .fill();
-    y += 10;
-    doc
-      .fillColor("#2E8B8B")
-      .font(FONT_BOLD)
-      .fontSize(11)
-      .text("Eventos do documento", 65, y);
-    y += 16;
-
-    const eventEntries: [string, string][] = [
-      [
-        "DOCUMENTO CRIADO",
-        `${shareCreated}\n${share.ownerName ?? "—"} (${share.ownerEmail ?? "—"})`,
-      ],
-      ["ARQUIVO ENVIADO", `${nowLabel}\nSistema (upload finalizado)`],
-      // Hash completo (64 caracteres hex) em fonte menor para caber inteiro na
-      // largura disponível (230 até a margem direita) sem quebrar a linha.
-      // Usa o hash pós-metadados (final) quando disponível — é o que o arquivo
-      // baixado tem e o que sha256sum confirma no destino.
-      ["CERTIFICADO GERADO", `${nowLabel}\nHash SHA-256: ${finalHash ?? originalHash}`],
-    ];
-    for (const [event, details] of eventEntries) {
-      doc.fillColor("#2E8B8B").font(FONT_BOLD).fontSize(10).text(event, 65, y);
-      doc
-        .fillColor("#333333")
-        .font(FONT)
-        .fontSize(8)
-        .text(details, 230, y, {
-          lineBreak: true,
-          width: pageWidth - 230 - margin,
+    for (const row of certRows) {
+      if (row.kind === "section") {
+        doc.y += tier.sectionGap;
+        const titleY = doc.y;
+        doc
+          .fillColor("#2E8B8B")
+          .font(FONT_BOLD)
+          .fontSize(11)
+          .text(row.title, 60, titleY, { lineBreak: false });
+        const titleW = doc.widthOfString(row.title);
+        doc
+          .rect(
+            60 + titleW + 10,
+            titleY + 8,
+            pageWidth - 60 - (60 + titleW + 10) - 5,
+            1.5,
+          )
+          .fillColor("#CCCCCC")
+          .fill();
+        doc.y = titleY + doc.heightOfString(row.title) + 2;
+      } else {
+        const fontSize = Math.min(row.opts.fontSize ?? 8.5, tier.valueCap);
+        const y0 = doc.y;
+        doc.font(FONT_BOLD).fontSize(tier.labelFont);
+        const labelH = doc.heightOfString(row.label, {
+          width: valueX - labelX - 6,
         });
-      y += 38;
+        doc.font(FONT).fontSize(fontSize);
+        const valueH = doc.heightOfString(row.value, { width: valueW });
+        const rowH = Math.max(labelH, valueH);
+        if (row.opts.highlight) {
+          doc
+            .rect(labelX - 4, y0 - 2, pageWidth - 120 + 8, rowH + 7)
+            .fill("#FDECEC");
+        }
+        doc
+          .fillColor("#2E8B8B")
+          .font(FONT_BOLD)
+          .fontSize(tier.labelFont)
+          .text(row.label, labelX, y0, { width: valueX - labelX - 6 });
+        doc
+          .fillColor(row.opts.highlight ? "#B00020" : "#333333")
+          .font(row.opts.highlight ? FONT_BOLD : FONT)
+          .fontSize(fontSize)
+          .text(row.value, valueX, y0, { width: valueW, lineBreak: true });
+        doc.y = y0 + rowH + tier.rowGap;
+      }
     }
 
-    // QR Code com o hash SHA-256 pós-metadados (o verificável no arquivo baixado)
-    const qrData = `SHA-256: ${finalHash ?? originalHash}`;
+    const qrData =
+      options.certificate?.validationUrl ??
+      `SHA-256: ${finalHash ?? receivedHash}`;
     const qrBuffer = await QRCode.toBuffer(qrData, {
       width: 200,
       margin: 2,
       color: { dark: "#000000", light: "#FFFFFF" },
     });
-    const qrSize = 70;
-    const qrX = (pageWidth - qrSize) / 2;
-    const qrY = y + 10;
-    doc.image(qrBuffer, qrX, qrY, { width: qrSize, height: qrSize });
 
-    y = qrY + qrSize + 15;
+    // QR Code e verificação do hash lado a lado, na mesma (única) página:
+    // as instruções usam as chaves antigas do modelo anterior.
+    doc.y += 6;
+    const blockY = doc.y;
+    doc
+      .fillColor("#2E8B8B")
+      .font(FONT_BOLD)
+      .fontSize(10)
+      .text("Verificação do hash pelo destinatário", labelX, blockY, {
+        lineBreak: false,
+      });
+    doc.image(qrBuffer, labelX, blockY + 15, {
+      width: qrSize,
+      height: qrSize,
+    });
+    doc
+      .fillColor("#333333")
+      .font(FONT)
+      .fontSize(8.5)
+      .text(hashInstructions, instructionsX, blockY + 15, {
+        width: instructionsW,
+        align: "justify",
+      });
+    doc.y = blockY + 15 + Math.max(qrSize, instructionsH) + 4;
+    if (options.certificate?.validationUrl) {
+      centerText(`Validação: ${options.certificate.validationUrl}`, {
+        fontSize: 7.5,
+        color: "#555555",
+      });
+    }
 
-    // Rodapé fixo no fim da página. y deve respeitar o limite de texto do
-    // PDFKit (pageHeight - margin), senão ele cria uma nova página.
-    doc.fillColor("#999999").fontSize(8).font(FONT);
-    doc.text(
-      `Certificado gerado em ${nowLabel} — horário de Brasília - Brasil`,
-      margin,
-      pageHeight - margin - 12,
-      { align: "center", width: contentWidth, lineBreak: false },
-    );
-
+    drawFooter();
     doc.end();
 
     await new Promise<void>((resolve, reject) => {
@@ -525,18 +1090,18 @@ export class CertificateService {
       },
     });
 
-    // AUD-ENRICH: persiste o hash SHA-256 no File original para reutilização
+    // AUD-ENRICH: persiste o hash recebido no File original para reutilização
     // nos download logs sem recálculo (para não-vídeos, calculado aqui).
     await this.prisma.file
       .update({
         where: { id: fileId },
-        data: { sha256: originalHash },
+        data: { sha256: receivedHash },
       })
       .catch(() => undefined);
 
     this.logger.log(
-      `Certificado gerado para share ${shareId} arquivo ${fileId} (hash ${originalHash.slice(0, 12)}…)`,
+      `Certificado gerado para share ${shareId} arquivo ${fileId} (hash ${receivedHash.slice(0, 12)}…)`,
     );
-    return { relativePath, hash: originalHash };
+    return { relativePath, hash: receivedHash };
   }
 }

@@ -39,6 +39,11 @@ yarn-error.log*
 # compose (grafana, future). Never commit.
 /scripts/secrets/
 
+# Artefatos/notas locais restritos — nunca versionar
+.env.sigav-*-note
+/.run/
+/.tools/
+
 # vercel
 .vercel
 

@@ -205,12 +205,13 @@ export class FileController {
     @Req() req: Request,
     @GetUser() user: User,
   ) {
-    const { id, name, chunkIndex, totalChunks, description } = query;
+    const { id, name, chunkIndex, totalChunks, description, sourceSha256 } =
+      query;
 
     const result = await this.fileService.create(
       body,
       { index: chunkIndex, total: totalChunks },
-      { id, name, description },
+      { id, name, description, sourceSha256 },
       shareId,
     );
 

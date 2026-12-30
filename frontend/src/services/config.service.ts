@@ -14,6 +14,7 @@ const categories = [
   "smtp",
   "legal",
   "cache",
+  "certificate",
 ];
 
 const list = async (): Promise<Config[]> => {

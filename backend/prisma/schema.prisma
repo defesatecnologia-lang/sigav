@@ -22,6 +22,8 @@ model User {
   passwordMustChange Boolean @default(false)
 
   shares        Share[]
+  custodyEvents EvidenceCustodyEvent[] @relation("CustodyActor")
+  revokedCertificates CertificateRecord[] @relation("CertificateRevoker")
   refreshTokens RefreshToken[]
   sessions      Session[]
   loginTokens   LoginToken[]
@@ -159,6 +161,31 @@ model Share {
   creatorId String?
   creator   User?   @relation(fields: [creatorId], references: [id], onDelete: Cascade)
 
+  // Origem da evidência (certificado v1.1, §4.2/§4.3): Servidor das Câmeras
+  // (SISema), câmera, dispositivo de gravação e extração — preenchimento
+  // manual por compartilhamento (uma única origem), tudo anulável p/ compat.
+  sourceServerName        String?
+  sourceServerAddress     String?
+  sourceServerSerialNumber String?
+  sourceServerVersion     String?
+  cameraId                String?
+  cameraName              String?
+  cameraLocation          String?
+  cameraChannel           String?
+  recorderType            String?
+  recorderManufacturer    String?
+  recorderModel           String?
+  recorderVersion         String?
+  recorderSerialNumber    String?
+  recorderAddress         String?
+  recorderChannel         String?
+  extractionOperatorName  String?
+  extractionAt            DateTime?
+  extractionTool          String?
+
+  custodyEvents     EvidenceCustodyEvent[]
+  certificateRecords CertificateRecord[]
+
   security ShareSecurity?
 
   shareTokens ShareToken[]
@@ -201,8 +228,21 @@ model File {
   // logs sem recálculo (leitura integral do arquivo é cara).
   sha256 String?
 
+  // Integridade (certificado v1.1, §5.2): três hashes distintos.
+  // sha256 = recebido pré-embed; finalSha256 = entregue pós-embed (vídeo).
+  sourceSha256           String?
+  finalSha256            String?
+  hashComparisonStatus   String?
+  hashVerifiedAt         DateTime?
+  // JSON serializado (string) + status da coleta FFprobe (OK/NAO_APLICAVEL/FALHA)
+  technicalMetadata      String?
+  technicalMetadataStatus String?
+
   shareId String
   share   Share  @relation(fields: [shareId], references: [id], onDelete: Cascade)
+
+  custodyEvents      EvidenceCustodyEvent[]
+  certificateRecord  CertificateRecord?
 
   // BDB-02: join share→files (include em getShares/getSharesByUser/get)
   @@index([shareId])
@@ -334,6 +374,70 @@ model AuditLog {
   @@index([userId])
   @@index([requestId])
   @@index([previousHash, currentHash])
+}
+
+// Cadeia de custódia da evidência (certificado v1.1, §5.3): append-only na
+// camada de serviço (sem endpoints de edição/exclusão), encadeada por arquivo
+// via sequence + previousEventHash/eventHash (SHA-256).
+model EvidenceCustodyEvent {
+  id        String   @id @default(uuid())
+  createdAt DateTime @default(now())
+
+  fileId  String
+  file    File   @relation(fields: [fileId], references: [id], onDelete: Cascade)
+  shareId String
+  share   Share  @relation(fields: [shareId], references: [id], onDelete: Cascade)
+
+  sequence  Int
+  eventType String
+
+  actorId   String?
+  actor     User?   @relation("CustodyActor", fields: [actorId], references: [id], onDelete: SetNull)
+  actorName String?
+
+  occurredAt DateTime
+  description String?
+  // JSON serializado (string): fotografia da origem pertinente ao evento.
+  sourceSnapshot String?
+  fileSha256     String?
+  previousEventHash String?
+  eventHash         String?
+  // JSON serializado (string).
+  metadata String?
+
+  @@unique([fileId, sequence])
+  @@index([fileId])
+  @@index([shareId])
+  @@index([eventType])
+}
+
+// Registro do certificado emitido (certificado v1.1, §5.4): assinatura HMAC,
+// versões e revogação. signedPayload = serialização canônica assinada
+// (payloadVersion 1) — a verificação recalcula o HMAC sobre ela sem depender
+// de valores atuais de config/share.
+model CertificateRecord {
+  id                 String   @id @default(uuid())
+  createdAt          DateTime @default(now())
+
+  fileId  String @unique
+  file    File   @relation(fields: [fileId], references: [id], onDelete: Cascade)
+  shareId String
+  share   Share  @relation(fields: [shareId], references: [id], onDelete: Cascade)
+
+  certificateVersion Int @default(2)
+  payloadVersion     Int @default(1)
+  signedPayload      String
+  signatureHmac      String
+  keyVersion         String @default("1")
+  issuedAt           DateTime
+
+  revokedAt         DateTime?
+  revokedById       String?
+  revokedBy         User?   @relation("CertificateRevoker", fields: [revokedById], references: [id], onDelete: SetNull)
+  revocationReason  String?
+
+  @@index([shareId])
+  @@index([issuedAt])
 }
 
 // Access review (issue #11, 2.4.3): atestação assinada de revisão de acesso.

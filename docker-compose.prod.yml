@@ -74,6 +74,13 @@ services:
       - DATABASE_URL=file:${DATA_ROOT:-/mnt/sstv-sigav}/controle-videos.db
       - DATA_DIRECTORY=${DATA_ROOT:-/mnt/sstv-sigav}
       - CADDY_DISABLED=true
+      # Chave HMAC dos certificados de autenticidade — via .env do host
+      # (sem variante *_FILE; ver docs/operacional/DEPLOY.md §4). Sem o
+      # segredo o share conclui SEM certificado (nunca há chave padrão).
+      - CERTIFICATE_HMAC_SECRET=${CERTIFICATE_HMAC_SECRET:-}
+      - CERTIFICATE_HMAC_KEY_VERSION=${CERTIFICATE_HMAC_KEY_VERSION:-1}
+      - CERTIFICATE_HMAC_SECRET_V1=${CERTIFICATE_HMAC_SECRET_V1:-}
+      - CERTIFICATE_HMAC_SECRET_V2=${CERTIFICATE_HMAC_SECRET_V2:-}
       # Admin bootstrap from Docker secrets (file-based env so seed reads them)
       - ADMIN_EMAIL_FILE=/run/secrets/admin_email
       - ADMIN_USERNAME_FILE=/run/secrets/admin_username
