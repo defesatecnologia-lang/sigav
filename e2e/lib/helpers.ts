@@ -57,8 +57,8 @@ export async function uploadFiles(
 
   await page.goto(`${BASE_URL}/upload`);
 
-  // Espera a página de upload carregar (botão "Carregar Videos").
-  await expect(page.getByRole("button", { name: "Carregar Videos" })).toBeVisible();
+  // Espera a página de upload carregar (botão "Selecionar arquivo").
+  await expect(page.getByRole("button", { name: "Selecionar arquivo" })).toBeVisible();
 
   // Define os arquivos no input oculto de seleção de arquivos.
   // O Dropzone expõe dois inputs: arquivos (sem webkitdirectory) e pasta
