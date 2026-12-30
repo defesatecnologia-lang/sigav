@@ -1,10 +1,10 @@
 # =============================================================================
 # Supply chain hardening (PLANO_HARDENING_DOCKER item 7): base image pinned by
 # digest instead of tag. Digest do manifest multi-arch node:24-alpine
-# (linux/amd64 + linux/arm64/v8). Renovar via Renovate/Dependabot
-# (config: dockerfile base image digest pins).
+# (linux/amd64 + linux/arm64/v8), node 24.24.0 / alpine 3.25.
+# Renovar via Renovate/Dependabot (config: dockerfile base image digest pins).
 # =============================================================================
-ARG NODE_BASE_IMAGE=node@sha256:d32cdf619f63fe0471182d08996dd516c6275bb5fd31ae06e55a570bd9e1ad43
+ARG NODE_BASE_IMAGE=node@sha256:deb5d6677935319519001805859a80efb24b45a7e9e291f574809f3b938eba6f
 
 # =============================================================================
 # Stage 0: Build @controle-share/shared (ARQ-03)
